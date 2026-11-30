@@ -7,10 +7,8 @@ import {
 } from '@worldresources/wri-design-systems';
 import {
     ChevronRightIcon,
-    CodeBracketSquareIcon,
     ChatBubbleLeftEllipsisIcon,
     DocumentIcon,
-    UserIcon,
     DocumentTextIcon,
 } from '@heroicons/react/24/solid';
 import { type Resource } from '@/interfaces/dataset.interface';
@@ -93,13 +91,13 @@ function ConfirmationStep({
             action: 'View dataset',
             onClick: onClose,
         },
-        {
+        /*{
             icon: <CodeBracketSquareIcon width={16} height={16} />,
             title: 'Access via API',
             description: 'Integrate this data into your tools and workflows.',
             action: 'View API options',
             onClick: onOpenAccessApi,
-        },
+        },*/
         {
             icon: <ChatBubbleLeftEllipsisIcon width={16} height={16} />,
             title: 'Share your feedback',
@@ -112,7 +110,7 @@ function ConfirmationStep({
                     'noopener,noreferrer'
                 ),
         },
-        {
+        /*{
             icon: <UserIcon width={16} height={16} />,
             title: 'Take part in research',
             description: 'Sign up to take part in upcoming research to improve the Data Explorer.',
@@ -123,7 +121,7 @@ function ConfirmationStep({
                     '_blank',
                     'noopener,noreferrer'
                 ),
-        },
+        },*/
     ];
 
     const getResourceDescription = (resource: Resource) => {
@@ -138,32 +136,15 @@ function ConfirmationStep({
     return (
         <div>
             {selectedCount > 0 && (
-                <DownloadStartedBanner
-                    variant="direct"
-                    fileCount={selectedCount}
-                    fileSize={formatFileSize(totalSelectedBytes)}
-                    onRetry={() => void download(directResources)}
-                />
-            )}
-            {serverDeliveredResources.length > 0 && deliveryEmail && (
-                <DownloadStartedBanner
-                    variant="email"
-                    fileCount={serverDeliveredResources.reduce(
-                        (acc, resource) => acc + (resource.data_api_tiles?.length ?? 1),
-                        0
-                    )}
-                    fileSize={formatFileSize(
-                        serverDeliveredResources.some(isDataApiResource)
-                            ? totalSelectedBytes
-                            : serverDeliveredBytes
-                    )}
-                    email={deliveryEmail}
-                />
-            )}
-
-            {selectedCount > 0 && (
                 <>
-                    {/* What's included */}
+                    <DownloadStartedBanner
+                        variant="direct"
+                        fileCount={selectedCount}
+                        fileSize={formatFileSize(totalSelectedBytes)}
+                        onRetry={() => void download(directResources)}
+                    />
+
+                    {/* What's included - Direct downloads */}
                     <h3
                         style={{
                             fontSize: getThemedFontSize(600),
@@ -250,8 +231,23 @@ function ConfirmationStep({
                     </div>
                 </>
             )}
-            {serverDeliveredResources.length > 0 && (
+            {serverDeliveredResources.length > 0 && deliveryEmail && (
                 <>
+                    <DownloadStartedBanner
+                        variant="email"
+                        fileCount={serverDeliveredResources.reduce(
+                            (acc, resource) => acc + (resource.data_api_tiles?.length ?? 1),
+                            0
+                        )}
+                        fileSize={formatFileSize(
+                            serverDeliveredResources.some(isDataApiResource)
+                                ? totalSelectedBytes
+                                : serverDeliveredBytes
+                        )}
+                        email={deliveryEmail}
+                    />
+
+                    {/* What's included - Email downloads */}
                     <h3
                         style={{
                             fontSize: getThemedFontSize(600),
@@ -281,6 +277,7 @@ function ConfirmationStep({
                     ))}
                 </>
             )}
+
             <ExternallyHostedResourcesSection resources={externallyHostedResources} />
 
             <hr
