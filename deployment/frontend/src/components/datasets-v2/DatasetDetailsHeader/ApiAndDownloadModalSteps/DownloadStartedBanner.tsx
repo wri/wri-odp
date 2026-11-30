@@ -54,7 +54,7 @@ function DownloadStartedBanner({
                 >
                     <div
                         style={{
-                            background: getThemedColor('secondary', 600),
+                            background: getThemedColor('secondary', 500),
                             borderRadius: '50%',
                             width: '64px',
                             height: '64px',
@@ -143,8 +143,8 @@ function DownloadStartedBanner({
                 style={{
                     background: getThemedColor('secondary', 500),
                     borderRadius: '50%',
-                    width: '40px',
-                    height: '40px',
+                    width: '64px',
+                    height: '64px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -152,7 +152,7 @@ function DownloadStartedBanner({
                     color: 'white',
                 }}
             >
-                <CheckIcon width={20} height={20} />
+                <CheckIcon width={32} height={32} />
             </div>
             <div>
                 <h2
