@@ -76,7 +76,7 @@
         "@vizzuality/layer-manager": "^5.0.3",
         "@worldresources/wri-design-systems": "^2.218.1",
         "@xstate/react": "^3.2.2",
-        "axios": "^1.13.5",
+        "axios": "^1.21.0",
         "class-variance-authority": "^0.7.0",
         "classnames": "^2.2.6",
         "clsx": "^2.0.0",
