@@ -1,7 +1,7 @@
 prefect>=3.8.4,<4
 pathlib==1.0.1
-semver==3.1.0
-pydantic==2.14.1
+semver==3.2.0
+pydantic==2.14.4
 datasize==1.0.0
 python-dateutil==2.9.0.post0
 pytz==2023.4
