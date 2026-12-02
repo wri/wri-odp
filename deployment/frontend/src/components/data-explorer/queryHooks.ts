@@ -6,7 +6,7 @@ import {
     type Updater,
 } from '@tanstack/react-table';
 import { useQuery } from 'react-query';
-import { type TabularResource } from '../datasets/visualizations/Visualizations';
+import { type TabularResource } from '../datasets-v1/visualizations/Visualizations';
 import { env } from '@/env.mjs';
 import { type CkanResponse } from '@/schema/ckan.schema';
 import { type FilterObjType } from './search.schema';

@@ -5,7 +5,7 @@ import { api } from '@/utils/api';
 import { useState, useEffect } from 'react';
 import Spinner from '@/components/_shared/Spinner';
 import type { SearchInput } from '@/schema/search.schema';
-import Pagination from '@/components/datasets/Pagination';
+import Pagination from '@/components/datasets-v1/Pagination';
 import { type GroupTree } from '@/schema/ckan.schema';
 import { getServerAuthSession } from '@/server/auth';
 import { type GetServerSidePropsContext, type InferGetServerSidePropsType } from 'next';

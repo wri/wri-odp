@@ -4,7 +4,7 @@ import {
     getJsSnippet,
     getPythonSnippet,
     getRSnippet,
-} from '@/components/datasets/sections/APIEndpoint';
+} from '@/components/datasets-v1/sections/APIEndpoint';
 
 export type CodeTab = 'javascript' | 'python' | 'r';
 

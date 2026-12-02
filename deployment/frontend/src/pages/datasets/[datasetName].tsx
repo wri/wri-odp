@@ -2,23 +2,22 @@ import { type GetServerSideProps, type InferGetServerSidePropsType } from 'next'
 import dynamic from 'next/dynamic';
 import Head from 'next/head';
 import { useState } from 'react';
-import { env } from '@/env.mjs';
 import { getServerAuthSession } from '@/server/auth';
 import { getOneDataset, getOnePendingDataset, getRecipient } from '@/utils/apiUtils';
 import { type WriDataset } from '@/schema/ckan.schema';
 import { api } from '@/utils/api';
 import { matchesAnyPattern } from '@/utils/general';
-import ApprovalRequestCard from '@/components/datasets/ApprovalRequestCard';
-import ToggleVersion from '@/components/datasets/ToogleVersion';
-import DatasetV2Layout from '@/components/datasets-v2/DatasetV2Layout';
+import ApprovalRequestCard from '@/components/datasets-v1/ApprovalRequestCard';
+import ToggleVersion from '@/components/datasets-v1/ToogleVersion';
+import DatasetV2Layout from '@/components/datasets/DatasetV2Layout';
 
 // Disable SSR for design-system components to avoid Chakra context being
 // unavailable during server-side rendering (CJS vs ESM module instance mismatch).
-const DatasetV2Content = dynamic(() => import('@/components/datasets-v2/DatasetV2Content'), {
+const DatasetV2Content = dynamic(() => import('@/components/datasets/DatasetV2Content'), {
     ssr: false,
 });
 
-// import DatasetV2Content from '@/components/datasets-v2/DatasetV2Content';
+// import DatasetV2Content from '@/components/datasets/DatasetV2Content';
 // causes this error: useContext returned `undefined`. Seems you forgot to wrap component within <ChakraProvider />
 
 type PageProps = {
@@ -32,12 +31,6 @@ type PageProps = {
 };
 
 export const getServerSideProps: GetServerSideProps<PageProps> = async (context) => {
-    if (['production', 'prod'].includes(env.NEXT_PUBLIC_DEPLOYMENT_TYPE)) {
-        return {
-            notFound: true,
-        };
-    }
-
     const datasetName = context.params?.datasetName;
 
     if (!datasetName || typeof datasetName !== 'string') {

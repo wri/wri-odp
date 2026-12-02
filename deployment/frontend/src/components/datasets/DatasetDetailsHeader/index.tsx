@@ -24,7 +24,7 @@ function DatasetDetailsHeader({
 }: DatasetDetailsHeaderProps) {
     const router = useRouter();
 
-    const copyLink = `${process.env.NEXT_PUBLIC_NEXTAUTH_URL?.replace(/\/+$/, '') ?? ''}/datasets-v2/${dataset?.name ?? datasetName}`;
+    const copyLink = `${process.env.NEXT_PUBLIC_NEXTAUTH_URL?.replace(/\/+$/, '') ?? ''}/datasets/${dataset?.name ?? datasetName}`;
     const openInItems = normalizeOpenInItems(dataset);
 
     if (controlledSticky && dataset) {

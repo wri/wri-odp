@@ -15,7 +15,7 @@ import { getServerAuthSession } from '@/server/auth';
 import { decodeMapParam } from '@/utils/urlEncoding';
 
 const LazyViz = dynamic(
-    () => import('@/components/datasets/visualizations/MapView'),
+    () => import('@/components/datasets-v1/visualizations/MapView'),
     {
         loading: () => (
             <div className="min-h-[90vh] bg-lima-700 opacity-75 flex-col items-center justify-center">

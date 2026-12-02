@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import dynamic from 'next/dynamic';
 const Chart = dynamic(
-    () => import('@/components/datasets/visualizations/Chart'),
+    () => import('@/components/datasets-v1/visualizations/Chart'),
     {
         ssr: false,
     }
