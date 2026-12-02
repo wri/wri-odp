@@ -3,7 +3,7 @@ import DatasetHorizontalCard from '@/components/search/DatasetHorizontalCard';
 import { api } from '@/utils/api';
 import Spinner from '../_shared/Spinner';
 import { type GroupTree } from '@/schema/ckan.schema';
-import Pagination from '@/components/datasets/Pagination';
+import Pagination from '@/components/datasets-v1/Pagination';
 import type { SearchInput } from '@/schema/search.schema';
 
 export default function DatasetTopic({ topics }: { topics: GroupTree[] }) {

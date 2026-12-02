@@ -81,7 +81,7 @@ describe("Data File location", () => {
         timeout: 20000,
       });
 
-      cy.visit(`/datasets/${datasetName}`);
+      cy.visit(`/datasets-v1/${datasetName}`);
       cy.contains(/Brazil/i, { timeout: 20000 });
     },
   );

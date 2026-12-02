@@ -16,8 +16,8 @@ import {
     getThemedColor,
 } from '@worldresources/wri-design-systems';
 import { type Bounds } from '@/interfaces/state.interface';
-import MapSearchResults from '@/components/datasets-v2/DatasetDetailsHeader/ApiAndDownloadModalSteps/MapSearchResults';
-import { MAP_SEARCH_MIN_QUERY_LENGTH } from '@/components/datasets-v2/DatasetDetailsHeader/ApiAndDownloadModalSteps/useMapGeocoderSearch';
+import MapSearchResults from '@/components/datasets/DatasetDetailsHeader/ApiAndDownloadModalSteps/MapSearchResults';
+import { MAP_SEARCH_MIN_QUERY_LENGTH } from '@/components/datasets/DatasetDetailsHeader/ApiAndDownloadModalSteps/useMapGeocoderSearch';
 
 type GeoFeature = {
     id: string;

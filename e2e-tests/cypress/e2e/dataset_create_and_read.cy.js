@@ -101,7 +101,7 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets/" + dataset);
+      cy.visit("/datasets-v1/" + dataset);
       cy.get("h1").contains(dataset, { timeout: 15000 });
       cy.get("h2").contains(org);
       cy.contains("Data Files", { timeout: 20000 }).click();
@@ -123,7 +123,7 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets/" + dataset);
+      cy.visit("/datasets-v1/" + dataset);
       cy.contains("API").click({ force: true });
       cy.contains("Datasets API");
     },
@@ -139,7 +139,7 @@ describe("Create dataset", () => {
     },
     () => {
       cy.addPackageCollaboratorApi(user_2, dataset, "editor");
-      cy.visit("/datasets/" + dataset);
+      cy.visit("/datasets-v1/" + dataset);
       cy.contains("Collaborators", { timeout: 15000 }).click();
       cy.contains(user_2);
     },
@@ -220,7 +220,7 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets/" + dataset);
+      cy.visit("/datasets-v1/" + dataset);
       cy.get("h1").contains(dataset + " EDITED", { timeout: 30000 });
       cy.contains("Data Files", { timeout: 20000 }).click();
       cy.contains("jpg");
@@ -272,7 +272,7 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets/" + dataset);
+      cy.visit("/datasets-v1/" + dataset);
       cy.get("h1").contains(dataset + " EDITED", { timeout: 30000 });
       cy.contains("Data Files", { timeout: 20000 }).click();
       cy.contains("Tile cache").click();
@@ -318,7 +318,7 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets/" + dataset);
+      cy.visit("/datasets-v1/" + dataset);
       cy.get("h1").contains(dataset + " EDITED", { timeout: 30000 });
       cy.contains("Data Files", { timeout: 20000 }).click();
       cy.contains("Gee asset").click();

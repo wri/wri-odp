@@ -1,18 +1,18 @@
 import { Breadcrumbs } from '@/components/_shared/Breadcrumbs';
 import Header from '@/components/_shared/Header';
 import Spinner from '@/components/_shared/Spinner';
-import ApprovalRequestCard from '@/components/datasets/ApprovalRequestCard';
-import { DatasetHeader } from '@/components/datasets/DatasetHeader';
-import DatasetPageLayout from '@/components/datasets/DatasetPageLayout';
-import { DatasetTabs } from '@/components/datasets/DatasetTabs';
-import AddLayers from '@/components/datasets/add-layers/AddLayers';
-import { About } from '@/components/datasets/sections/About';
-import { Contact } from '@/components/datasets/sections/Contact';
-import { DataFiles } from '@/components/datasets/sections/DataFiles';
-import Issues from '@/components/datasets/sections/Issues';
-import { Members } from '@/components/datasets/sections/Members';
-import { Methodology } from '@/components/datasets/sections/Methodology';
-import { RelatedDatasets } from '@/components/datasets/sections/RelatedDatasets';
+import ApprovalRequestCard from '@/components/datasets-v1/ApprovalRequestCard';
+import { DatasetHeader } from '@/components/datasets-v1/DatasetHeader';
+import DatasetPageLayout from '@/components/datasets-v1/DatasetPageLayout';
+import { DatasetTabs } from '@/components/datasets-v1/DatasetTabs';
+import AddLayers from '@/components/datasets-v1/add-layers/AddLayers';
+import { About } from '@/components/datasets-v1/sections/About';
+import { Contact } from '@/components/datasets-v1/sections/Contact';
+import { DataFiles } from '@/components/datasets-v1/sections/DataFiles';
+import Issues from '@/components/datasets-v1/sections/Issues';
+import { Members } from '@/components/datasets-v1/sections/Members';
+import { Methodology } from '@/components/datasets-v1/sections/Methodology';
+import { RelatedDatasets } from '@/components/datasets-v1/sections/RelatedDatasets';
 import { getServerAuthSession } from '@/server/auth';
 import { api } from '@/utils/api';
 import {
@@ -34,7 +34,7 @@ import { useRouter } from 'next/router';
 import { useState, useEffect, useMemo, type ComponentProps } from 'react';
 import { env } from '@/env.mjs';
 import SyncUrl from '@/components/_shared/map/SyncUrl';
-import { type TabularResource } from '@/components/datasets/visualizations/Visualizations';
+import { type TabularResource } from '@/components/datasets-v1/visualizations/Visualizations';
 import { useIsAddingLayers } from '@/utils/storeHooks';
 import { decodeMapParam } from '@/utils/urlEncoding';
 import { type WriDataset } from '@/schema/ckan.schema';
@@ -42,7 +42,7 @@ import { type WriDataset } from '@/schema/ckan.schema';
 import { matchesAnyPattern } from '@/utils/general';
 import { buildDatasetJsonLd } from '@/utils/datasetJsonLd';
 
-import { Versioning } from '@/components/datasets/sections/Versioning';
+import { Versioning } from '@/components/datasets-v1/sections/Versioning';
 
 import { useActiveLayerGroups } from '@/utils/storeHooks';
 import Footer from '@/components/_shared/Footer';
@@ -58,7 +58,7 @@ function customDataLayer(data: { event: string; resource_name: string }) {
 }
 
 const LazyViz = dynamic(
-  () => import('@/components/datasets/visualizations/Visualizations'),
+  () => import('@/components/datasets-v1/visualizations/Visualizations'),
   {
     loading: () => (
       <div className="min-h-[90vh] bg-lima-700 opacity-75 flex-col items-center justify-center">
@@ -72,7 +72,7 @@ const LazyViz = dynamic(
 );
 
 const API = dynamic(
-  () => import('@/components/datasets/sections/API').then((mod) => mod.API),
+  () => import('@/components/datasets-v1/sections/API').then((mod) => mod.API),
   {
     loading: () => (
       <div className="min-h-[90vh] bg-lima-700 opacity-75 flex-col items-center justify-center">
@@ -93,6 +93,13 @@ export async function getServerSideProps(
   const mapState = decodeMapParam(map as string);
 
   const datasetName = context.params?.datasetName!;
+
+  if (['production', 'prod'].includes(env.NEXT_PUBLIC_DEPLOYMENT_TYPE)) {
+    return {
+      notFound: true,
+    };
+  }
+
   const session = await getServerAuthSession(context);
   if (!session) {
     try {

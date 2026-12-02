@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getApprovedKeywordEntries } from '../src/components/datasets-v2/utils/keywords';
+import { getApprovedKeywordEntries } from '../src/components/datasets/utils/keywords';
 
 describe('getApprovedKeywordEntries', () => {
     it('keeps only approved keywords', () => {

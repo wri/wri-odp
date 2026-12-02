@@ -16,7 +16,7 @@ import {
     isGeeAssetResource,
     isTileCacheResource,
     tileToBbox,
-} from '../src/components/datasets-v2/DatasetDetailsHeader/download-utils';
+} from '../src/components/datasets/DatasetDetailsHeader/download-utils';
 
 const TILE =
     '/vsis3/gfw-data-lake/landmark_indigenous_and_community_lands/v20201215/raster/epsg-4326/10/40000/is/geotiff/20N_110E.tif';

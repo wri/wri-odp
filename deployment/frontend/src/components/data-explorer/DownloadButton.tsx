@@ -14,7 +14,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { useState } from 'react';
 import { toast } from 'react-toastify';
-import { type TabularResource } from '../datasets/visualizations/Visualizations';
+import { type TabularResource } from '../datasets-v1/visualizations/Visualizations';
 import { ArrowDownCircleIcon } from '@heroicons/react/20/solid';
 import { DefaultTooltip } from '../_shared/Tooltip';
 import { DownloadPopup } from '../_shared/DownloadPopup';

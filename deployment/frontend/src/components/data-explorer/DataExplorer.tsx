@@ -12,7 +12,7 @@ import {
 } from '@tanstack/react-table';
 import { useFields, useNumberOfRows, useTableData } from './queryHooks';
 import Spinner from '../_shared/Spinner';
-import { type TabularResource } from '../datasets/visualizations/Visualizations';
+import { type TabularResource } from '../datasets-v1/visualizations/Visualizations';
 import { type FilterObjType } from './search.schema';
 import '@tanstack/react-table';
 import { DownloadButton } from './DownloadButton';

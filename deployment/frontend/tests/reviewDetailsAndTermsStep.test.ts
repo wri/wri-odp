@@ -3,7 +3,7 @@ import {
     initialReviewDetailsAndTermsFormData,
     validateReviewDetailsAndTermsForm,
     type ReviewDetailsAndTermsFormData,
-} from '@/components/datasets-v2/DatasetDetailsHeader/ApiAndDownloadModalSteps/reviewDetailsAndTermsStep.utils';
+} from '@/components/datasets/DatasetDetailsHeader/ApiAndDownloadModalSteps/reviewDetailsAndTermsStep.utils';
 
 const validForm: ReviewDetailsAndTermsFormData = {
     ...initialReviewDetailsAndTermsFormData,

@@ -98,7 +98,7 @@ export default function RelatedDatasetsSection({ dataset }: Props) {
                     {relatedDatasets.map((relatedDataset) => (
                         <Link
                             key={relatedDataset.id}
-                            href={`/datasets-v2/${relatedDataset.name}`}
+                            href={`/datasets/${relatedDataset.name}`}
                             style={{ textDecoration: 'none' }}
                         >
                             <article

@@ -2,15 +2,15 @@ import React from 'react';
 import Image from 'next/image';
 import { type WriDataset } from '@/schema/ckan.schema';
 import Link from 'next/link';
-import MapViewIcon from './datasets/view-icons/MapViewIcon';
-import TabularViewIcon from './datasets/view-icons/TabularViewIcon';
-import ChartViewIcon from './datasets/view-icons/ChartViewIcon';
+import MapViewIcon from './datasets-v1/view-icons/MapViewIcon';
+import TabularViewIcon from './datasets-v1/view-icons/TabularViewIcon';
+import ChartViewIcon from './datasets-v1/view-icons/ChartViewIcon';
 import PendingApprovalTag from './_shared/PendingApprovalTag';
 
 export default function Card({ dataset }: { dataset: WriDataset }) {
     return (
         <Link
-            href={`datasets/${dataset.name}`}
+            href={`/datasets/${dataset.name}`}
             className="bg-white flex flex-col w-full font-acumin p-4 pb-6 border-b-2 border-b-wri-green shadow-wri mb-2"
         >
             <div className="bg-white text-wri-green font-bold text-[0.938rem] leading-[1.125rem] w-full pt-4 pb-2 line-clamp-1 h-[2.5em]">

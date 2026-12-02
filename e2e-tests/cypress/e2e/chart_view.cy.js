@@ -203,7 +203,7 @@ describe("Chart view", () => {
       },
     },
     () => {
-      cy.visit(`/datasets/${datasetName}`);
+      cy.visit(`/datasets-v1/${datasetName}`);
 
       cy.contains("View Chart Preview").click({ force: true });
       cy.wait(15000);

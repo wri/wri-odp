@@ -31,7 +31,7 @@ import { DefaultTooltip } from '../_shared/Tooltip';
 import { type WriDataset } from '@/schema/ckan.schema';
 import { Button, LoaderButton } from '../_shared/Button';
 const Chart = dynamic(
-    () => import('@/components/datasets/visualizations/Chart'),
+    () => import('@/components/datasets-v1/visualizations/Chart'),
     {
         ssr: false,
     }
