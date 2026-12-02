@@ -61,7 +61,7 @@ describe("Chart view", () => {
       },
     },
     () => {
-      cy.visit(`/datasets/${datasetName}`);
+      cy.visit(`/datasets-v1/${datasetName}`);
       cy.contains("Dataset not found");
     },
   );
@@ -75,7 +75,7 @@ describe("Chart view", () => {
     },
     () => {
       cy.login(ckanUserName, ckanUserPassword);
-      cy.visit(`/datasets/${datasetName}`);
+      cy.visit(`/datasets-v1/${datasetName}`);
       cy.contains(datasetName);
     },
   );
