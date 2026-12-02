@@ -255,7 +255,7 @@ describe("Dashboard Test", () => {
   it("Should reject dataset from dataset page", () => {
     // Sysadmin + pending revision shows Approve/Reject without ?approval=true.
     // Bare ?approval=true no longer unlocks the bar (approval gating fix).
-    cy.visit("/datasets/" + datasetName);
+    cy.visit("/datasets-v1/" + datasetName);
     cy.contains("Reject request", { timeout: 20000 }).click();
     cy.get("input[id=title]").type("Test");
     cy.get(".tiptap.ProseMirror").type("Test");
@@ -269,13 +269,13 @@ describe("Dashboard Test", () => {
   it("Should have issues", () => {
     // Issue was created by the reject above; status is now "rejected" so the
     // Approve/Reject bar correctly no longer appears.
-    cy.visit("/datasets/" + datasetName);
+    cy.visit("/datasets-v1/" + datasetName);
     cy.contains("Issues", { timeout: 20000 }).click({ force: true });
     cy.contains("Test", { timeout: 20000 }).should("be.visible");
   });
 
   it("Should view issues", () => {
-    cy.visit("/datasets/" + datasetName);
+    cy.visit("/datasets-v1/" + datasetName);
     cy.contains("Issues", { timeout: 20000 }).click({ force: true });
     cy.contains("Test", { timeout: 20000 }).should("be.visible").click();
     cy.get(".tiptap.ProseMirror", { timeout: 15000 })

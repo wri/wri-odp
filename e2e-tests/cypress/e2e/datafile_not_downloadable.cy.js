@@ -69,7 +69,7 @@ describe("Data File not downloadable", () => {
         timeout: 20000,
       });
 
-      cy.visit(`/datasets/${datasetName}`);
+      cy.visit(`/datasets-v1/${datasetName}`);
       cy.contains("Not downloadable file").click();
       cy.contains("Access the Data");
       cy.contains("Downloadable file").click();

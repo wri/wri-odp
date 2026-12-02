@@ -121,7 +121,7 @@ describe("Datapusher", () => {
         });
       });
 
-      cy.visit("/datasets/" + dataset);
+      cy.visit("/datasets-v1/" + dataset);
       cy.get("h1", { timeout: 30000 }).contains(dataset);
       cy.contains("Data Files").click({ force: true });
 
