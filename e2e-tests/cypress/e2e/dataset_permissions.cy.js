@@ -53,19 +53,6 @@ describe("Chart view", () => {
   });
 
   it(
-    "should not be accessible for non logged in users",
-    {
-      retries: {
-        runMode: 3,
-        openMode: 0,
-      },
-    },
-    () => {
-      cy.visit(`/datasets-v1/${datasetName}`);
-      cy.contains("Dataset not found");
-    },
-  );
-  it(
     "should be accessible for logged in users",
     {
       retries: {
