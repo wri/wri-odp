@@ -6,10 +6,13 @@ const SCRIPT_METHODS = ['getScripts', 'getDynamicChunks', 'getPolyfillScripts'] 
 type ScriptMethod = (this: unknown, ...args: unknown[]) => React.ReactNode;
 
 /**
- * Osano Strict mode blocks every script it has not classified. Next.js chunk
- * URLs change on each build, so a platform rule never covers the new files and
- * the page is served as inert HTML. Osano reads `data-osano` only from the
- * original markup (setting it later throws), and ESSENTIAL scripts always run.
+ * Osano Strict mode blocks every script it has not classified, which leaves the
+ * page as inert HTML. Osano reads `data-osano` only from the original markup
+ * (setting it later throws), and ESSENTIAL scripts always run.
+ *
+ * This only reaches scripts in the server-rendered HTML. Chunks Next inserts at
+ * runtime (route changes, `next/dynamic` with `ssr: false`) stay blocked unless
+ * an Osano rule classifies `/_next/` as essential.
  */
 export function markNextScriptsEssential(nodes: React.ReactNode): React.ReactNode {
     return React.Children.map(nodes, (child) => {
@@ -24,6 +27,10 @@ export function markNextScriptsEssential(nodes: React.ReactNode): React.ReactNod
     });
 }
 
+/**
+ * The patched methods are private `next/document` APIs; if a Next upgrade
+ * renames them, the patch is skipped without error.
+ */
 export function patchDocumentScripts(
     components: Array<{ prototype: Record<string, unknown> }>
 ) {
