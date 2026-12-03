@@ -16,14 +16,12 @@ type ScriptMethod = (this: unknown, ...args: unknown[]) => React.ReactNode;
  */
 export function markNextScriptsEssential(nodes: React.ReactNode): React.ReactNode {
     return React.Children.map(nodes, (child) => {
-        if (!React.isValidElement<{ src?: unknown }>(child)) return child;
+        if (!React.isValidElement<Record<string, unknown>>(child)) return child;
         const { src } = child.props;
         if (child.type !== 'script' || typeof src !== 'string' || !src.includes(NEXT_SCRIPT_SRC)) {
             return child;
         }
-        return React.cloneElement(child, {
-            'data-osano': 'ESSENTIAL',
-        } as React.HTMLAttributes<HTMLScriptElement>);
+        return React.cloneElement(child, { 'data-osano': 'ESSENTIAL' });
     });
 }
 
@@ -31,12 +29,11 @@ export function markNextScriptsEssential(nodes: React.ReactNode): React.ReactNod
  * The patched methods are private `next/document` APIs; if a Next upgrade
  * renames them, the patch is skipped without error.
  */
-export function patchDocumentScripts(
-    components: Array<{ prototype: Record<string, unknown> }>
-) {
+export function patchDocumentScripts(components: Array<{ prototype: object }>) {
     for (const component of components) {
+        const prototype = component.prototype as Record<string, unknown>;
         for (const method of SCRIPT_METHODS) {
-            const original = component.prototype[method];
+            const original = prototype[method];
             if (typeof original !== 'function') continue;
             if ((original as { __osanoPatched?: boolean }).__osanoPatched) continue;
 
@@ -44,12 +41,10 @@ export function patchDocumentScripts(
                 this: unknown,
                 ...args: unknown[]
             ) {
-                return markNextScriptsEssential(
-                    (original as ScriptMethod).apply(this, args)
-                );
+                return markNextScriptsEssential((original as ScriptMethod).apply(this, args));
             };
             patched.__osanoPatched = true;
-            component.prototype[method] = patched;
+            prototype[method] = patched;
         }
     }
 }
