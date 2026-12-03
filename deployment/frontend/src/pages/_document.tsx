@@ -1,6 +1,10 @@
 import Document, { Html, Head, Main, NextScript } from 'next/document';
 import Script from 'next/script';
 import { env } from '@/env.mjs';
+import { patchDocumentScripts } from '@/utils/osanoEssentialScripts';
+
+// Production renders Next's runtime from Head; the unoptimized path uses NextScript.
+patchDocumentScripts([Head, NextScript]);
 
 export default class CustomDocument extends Document {
     render() {
