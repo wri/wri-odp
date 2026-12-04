@@ -65,7 +65,7 @@ export default function DatasetDetailsHeaderContent({
                 {dataset?.metadata_modified && (
                     <span>Last updated: {formatDate(dataset.metadata_modified)}</span>
                 )}
-                {dataset?.doi && <span>DOI: {dataset.doi}</span>}
+                {dataset?.doi ? <span>DOI: {dataset.doi}</span> : <span>DOI: Unavailable</span>}
             </div>
             <div
                 className="flex flex-col md:flex-row md:items-center"

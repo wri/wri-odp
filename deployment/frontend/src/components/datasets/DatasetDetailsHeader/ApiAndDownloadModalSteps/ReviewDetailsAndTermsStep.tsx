@@ -299,7 +299,7 @@ function ReviewDetailsAndTermsStep({
                             lineHeight: getThemedSpacing(700),
                         }}
                     >
-                        {'Licence terms & updates'}
+                        {'License terms & updates'}
                     </h2>
                     <p
                         style={{
@@ -308,7 +308,7 @@ function ReviewDetailsAndTermsStep({
                             color: getThemedColor('neutral', 800),
                         }}
                     >
-                        Please review the licence and let us know if you would like to receive
+                        Please review the license and let us know if you would like to receive
                         updates.
                     </p>
                 </div>
@@ -353,10 +353,10 @@ function ReviewDetailsAndTermsStep({
                                             color: getThemedColor('neutral', 900),
                                         }}
                                     >
-                                        Licence Terms
+                                        License Terms
                                     </a>
                                 ) : (
-                                    <span>Licence Terms</span>
+                                    <span>License Terms</span>
                                 )}
                                 .
                             </p>
