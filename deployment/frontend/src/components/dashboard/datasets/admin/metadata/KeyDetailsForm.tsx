@@ -148,7 +148,7 @@ export function KeyDetailsForm({ formObj }: { formObj: UseFormReturn<DatasetForm
 
                 <div className="flex flex-col justify-start gap-y-4">
                     <InputGroup
-                        label="Licence"
+                        label="License"
                         info={
                             <span>
                                 License definitions and additional information can be found at{' '}
