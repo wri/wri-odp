@@ -10,7 +10,7 @@ import time
 from tqdm import tqdm
 
 from prefect import task, get_run_logger, variables
-from tasks.zip_guard import UnsafeZipKey, validated_zip_key
+from tasks.zip_guard import UnsafeZipKey, pinned_get, validated_zip_key
 from urllib.parse import urljoin, urlsplit
 
 s3_config = config.get("S3_CONFIG")
@@ -46,24 +46,17 @@ def download_from_url(url, temp_dir):
     )
     os.close(fd)
     start_time = time.time()
-    import requests
 
     current = url
     response = None
     for _hop in range(4):
-        current = validated_zip_key(current)
-        request_url = current
         headers = {}
         host = (urlsplit(current).hostname or "").lower()
         if host == "data-api.globalforestwatch.org":
             headers["x-api-key"] = variables.get("gfw_api_key")
-        response = requests.get(
-            request_url,
-            stream=True,
-            allow_redirects=False,
-            timeout=120,
-            headers=headers,
-        )
+        # pinned_get connects to the address it just resolved. Redirects are
+        # checked again, so a later hop cannot retarget the connection.
+        response = pinned_get(current, headers=headers, timeout=120)
         if response.status_code in (301, 302, 303, 307, 308):
             location = response.headers.get("Location")
             response.close()
