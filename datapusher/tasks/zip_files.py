@@ -9,6 +9,8 @@ import time
 from tqdm import tqdm
 
 from prefect import task, get_run_logger, variables
+from tasks.zip_guard import UnsafeZipKey, validated_zip_key
+from urllib.parse import urljoin, urlsplit
 
 s3_config = config.get("S3_CONFIG")
 
@@ -34,25 +36,52 @@ def download_from_s3(bucket_name, key, temp_dir):
     return local_path
 
 def download_from_url(url, temp_dir):
-    local_filename = url.split('/')[-1]
+    url = validated_zip_key(url)
+    local_filename = urlsplit(url).path.rsplit("/", 1)[-1] or "download"
     local_path = os.path.join(temp_dir, os.path.basename(local_filename))
     start_time = time.time()
     import requests
-    if "data-api" in url:
-        GFW_API_KEY = variables.get("gfw_api_key")
-        url = url + f"&x-api-key={GFW_API_KEY}"
-    with requests.get(url, stream=True) as r:
+
+    current = url
+    response = None
+    for _hop in range(4):
+        current = validated_zip_key(current)
+        request_url = current
+        host = (urlsplit(current).hostname or "").lower()
+        if host == "data-api.globalforestwatch.org":
+            api_key = variables.get("gfw_api_key")
+            separator = "&" if "?" in current else "?"
+            request_url = "{}{}x-api-key={}".format(current, separator, api_key)
+        response = requests.get(
+            request_url, stream=True, allow_redirects=False, timeout=120
+        )
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location")
+            response.close()
+            if not location:
+                raise UnsafeZipKey("Rejected download target")
+            current = urljoin(current, location)
+            response = None
+            continue
+        break
+    if response is None:
+        raise UnsafeZipKey("Rejected download target")
+    with response as r:
         r.raise_for_status()
-        total_size = int(r.headers.get('content-length', 0))
-        print("Downloading", local_filename, "with size", total_size, "bytes", "From", url)
-        file_size = 0
-        with open(local_path, 'wb') as f:
-            for chunk in r.iter_content(chunk_size=8192): 
-                # If you have chunk encoded response uncomment if
-                # and set chunk_size parameter to None.
-                #if chunk: 
+        total_size = int(r.headers.get("content-length", 0))
+        print(
+            "Downloading",
+            local_filename,
+            "with size",
+            total_size,
+            "bytes",
+            "From",
+            url,
+        )
+        with open(local_path, "wb") as f:
+            for chunk in r.iter_content(chunk_size=8192):
                 if chunk:
-                   f.write(chunk)
+                    f.write(chunk)
     print("--- %s seconds ---" % (time.time() - start_time))
     print("Downloaded file to", local_path)
     return local_path
@@ -65,12 +94,11 @@ def zip_files(files, zip_file_name):
 
 @task(retries=3, retry_delay_seconds=15)
 def request_data(input: dict):
-    key = input["key"]
+    key = validated_zip_key(input["key"])
     temp_dir = input["temp_dir"]
-    if key.startswith("http"):
+    if key.startswith("https://"):
         return download_from_url(key, temp_dir)
-    else:
-        return download_from_s3(s3_config.get('S3_BUCKET_NAME'), key, temp_dir)
+    return download_from_s3(s3_config.get("S3_BUCKET_NAME"), key, temp_dir)
 
 def download_keys(keys: list[str], filename: str, temp_dir):
     logger = get_run_logger()

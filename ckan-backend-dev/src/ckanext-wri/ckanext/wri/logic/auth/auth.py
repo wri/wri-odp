@@ -208,6 +208,21 @@ def prefect_download_from_store(context: Context, data_dict: DataDict) -> AuthRe
     tk.check_access("resource_show", context, {"id": resource_id})
     return {"success": True}
 
+
+@tk.auth_allow_anonymous_access
+def prefect_download_zipped(context: Context, data_dict: DataDict) -> AuthResult:
+    """Zipped downloads use the same visibility rules as package_show.
+
+    The worker fetches each object with the service credentials, so an
+    anonymous caller may only archive a dataset they are allowed to view.
+    """
+    dataset_id = data_dict.get("dataset_id")
+    if not isinstance(dataset_id, str) or not dataset_id:
+        return {"success": False, "msg": tk._("Missing dataset_id")}
+    tk.check_access("package_show", context, {"id": dataset_id})
+    return {"success": True}
+
+
 def download_event_create(context: Context, data_dict: DataDict):
     """ Only sysadmins can create download events """
     return tk.check_access("vocabulary_create", context, data_dict)
