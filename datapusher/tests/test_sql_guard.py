@@ -4,7 +4,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tasks.sql_guard import UnsafeDownloadSql, validated_download_sql
+from tasks.sql_guard import (
+    UnsafeDownloadSql,
+    validated_carto_account,
+    validated_download_sql,
+)
 
 
 RESOURCE_ID = "550e8400-e29b-41d4-a716-446655440000"
@@ -26,6 +30,21 @@ class DownloadSqlGuardTests(unittest.TestCase):
     def test_rejects_a_different_table(self):
         with self.assertRaises(UnsafeDownloadSql):
             validated_download_sql('SELECT * FROM "user"', RESOURCE_ID)
+
+    def test_accepts_resource_watch_table_name(self):
+        sql = 'SELECT * FROM "forest_cover"'
+        self.assertEqual(validated_download_sql(sql, "forest_cover"), sql)
+
+    def test_rejects_ckan_id_when_the_authorized_table_differs(self):
+        with self.assertRaises(UnsafeDownloadSql):
+            validated_download_sql(SAFE_SQL, "forest_cover")
+
+    def test_carto_account_is_a_single_label(self):
+        self.assertEqual(validated_carto_account("wri-rw"), "wri-rw")
+        for account in ["", "evil.example", "wri-rw.carto.com", "a/b", None]:
+            with self.subTest(account=account):
+                with self.assertRaises(UnsafeDownloadSql):
+                    validated_carto_account(account)
 
     def test_rejects_injected_statements(self):
         payloads = [
