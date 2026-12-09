@@ -113,7 +113,8 @@ export function AddDataFile({
                         : `ckan/resources/${datafile.resourceId}`,
                     (key) => {
                         pendingS3KeyRef.current = key;
-                    }
+                    },
+                    watch('id')
                 ),
         });
         // Register all event handlers here so they are only registered once,
