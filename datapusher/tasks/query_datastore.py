@@ -2,8 +2,8 @@ from typing import Optional
 from urllib.parse import urlsplit, urlunsplit
 from prefect import flow, task, get_run_logger
 from helpers import get_url, check_response
+from tasks.sql_guard import UnsafeDownloadSql, validated_download_sql
 import requests
-import re
 import numpy as np
 
 # NOTE: this only works for CartoDB layers
@@ -16,25 +16,30 @@ def query_datastore(
     rw_id: str = "",
     carto_account: str = "",
     format: str = "",
+    resource_id: str = "",
 ):
     logger = get_run_logger()
 
-    print("SQL", sql)
+    # The API token can read every datastore table. Only the SELECT for this
+    # resource, produced by prefect_download_from_store, is executed.
+    try:
+        sql = validated_download_sql(sql, resource_id)
+    except UnsafeDownloadSql:
+        logger.error("Rejected download SQL")
+        raise
+
     if provider == "datastore":
         url = get_url("datastore_search_sql", ckan_url)
     elif provider == "rw":
         url = "https://{}.carto.com/api/v1/sql".format(carto_account)
-
-    if ";" in sql:
-        sql = sql.split(";")[0]
-
-    if "LIMIT" in sql.upper():
-        sql = sql.split("LIMIT")[0]
+    else:
+        raise UnsafeDownloadSql("Rejected download provider")
 
     if format in ["GeoJSON", "SHP", "KML"]:
-        pattern = re.compile("SELECT ", re.IGNORECASE)
-        sql = pattern.sub("SELECT ST_ASGEOJSON(the_geom) as geometry, ", sql)
-        logger.info(sql)
+        sql = sql.replace(
+            "SELECT *", "SELECT ST_ASGEOJSON(the_geom) as geometry, *", 1
+        )
+        logger.info("Downloading spatial resource")
 
     fetch_next_page = True
     current_page = 0
@@ -49,15 +54,15 @@ def query_datastore(
         headers = {"Authorization": api_key}
 
     while fetch_next_page:
-        limited_sql = sql + " LIMIT {} OFFSET {}".format(limit, current_page * limit)
+        limited_sql = "{} LIMIT {:d} OFFSET {:d}".format(
+            sql, limit, current_page * limit
+        )
+        logger.info("Fetching download page %s", current_page)
+
         if provider == "datastore":
-            page_url = url + "?sql={}".format(limited_sql)
+            r = requests.post(url, json={"sql": limited_sql}, verify=True, headers=headers)
         else:
-            page_url = url + "?q={}".format(limited_sql)
-
-        logger.info(page_url)
-
-        r = requests.post(page_url, verify=True, headers=headers)
+            r = requests.post(url, data={"q": limited_sql}, verify=True, headers=headers)
 
         check_response(r, url, "CKAN")
 

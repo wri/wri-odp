@@ -135,7 +135,14 @@ def convert_store_to_file(
         ckan_url = config.get("CKAN_URL")
         logger.info("Fetching data...")
         data = query_datastore(
-            api_key, ckan_url, sql, provider, rw_id, carto_account, format
+            api_key,
+            ckan_url,
+            sql,
+            provider,
+            rw_id,
+            carto_account,
+            format,
+            resource_id,
         )
         with tempfile.TemporaryDirectory() as tmp_dir:
             logger.info("Converting data..." + " " + format)
