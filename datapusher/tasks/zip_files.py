@@ -47,13 +47,16 @@ def download_from_url(url, temp_dir):
     for _hop in range(4):
         current = validated_zip_key(current)
         request_url = current
+        headers = {}
         host = (urlsplit(current).hostname or "").lower()
         if host == "data-api.globalforestwatch.org":
-            api_key = variables.get("gfw_api_key")
-            separator = "&" if "?" in current else "?"
-            request_url = "{}{}x-api-key={}".format(current, separator, api_key)
+            headers["x-api-key"] = variables.get("gfw_api_key")
         response = requests.get(
-            request_url, stream=True, allow_redirects=False, timeout=120
+            request_url,
+            stream=True,
+            allow_redirects=False,
+            timeout=120,
+            headers=headers,
         )
         if response.status_code in (301, 302, 303, 307, 308):
             location = response.headers.get("Location")
