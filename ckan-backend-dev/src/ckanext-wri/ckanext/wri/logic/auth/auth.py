@@ -187,6 +187,13 @@ def pending_dataset_delete(context: Context, data_dict: DataDict) -> AuthResult:
 def package_collaborator_list(context: Context, data_dict: DataDict) -> AuthResult:
     return tk.check_access("package_show", context, data_dict)
 
+
+@tk.auth_allow_anonymous_access
+def dataset_release_notes(context: Context, data_dict: DataDict) -> AuthResult:
+    """Release notes use the same visibility rules as package_show."""
+    tk.check_access("package_show", context, data_dict)
+    return {"success": True}
+
 def download_event_create(context: Context, data_dict: DataDict):
     """ Only sysadmins can create download events """
     return tk.check_access("vocabulary_create", context, data_dict)
