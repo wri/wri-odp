@@ -1,4 +1,5 @@
 import json
+from urllib.parse import urlparse
 
 import pytest
 import unittest.mock as mock
@@ -221,7 +222,8 @@ def test_prefect_download_from_store_uses_the_rw_table_name():
         response = mock.Mock()
         response.ok = True
         response.status_code = 200
-        if "resourcewatch.org" in str(url):
+        hostname = urlparse(str(url)).hostname or ""
+        if hostname == "resourcewatch.org" or hostname.endswith(".resourcewatch.org"):
             response.json.return_value = _rw_attributes()
         else:
             response.json.return_value = {"id": "deployment-id"}
