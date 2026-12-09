@@ -81,18 +81,25 @@ describe('resolvePresignRequest', () => {
 });
 
 describe('resourceObjectKey', () => {
-    it('keeps the key stored on a resource', () => {
+    it('keeps a key in this resource storage path', () => {
         const key = `org/ckan/resources/${RESOURCE_ID}/trees-ab12cd.csv`;
-        expect(resourceObjectKey(key)).toBe(key);
+        expect(resourceObjectKey(key, RESOURCE_ID)).toBe(key);
+        expect(resourceObjectKey(`resources/${RESOURCE_ID}/trees-ab12cd.csv`, RESOURCE_ID)).toBe(
+            `resources/${RESOURCE_ID}/trees-ab12cd.csv`
+        );
     });
 
-    it('refuses export cache keys and path escapes', () => {
+    it('refuses another resource key, the export cache, and path escapes', () => {
+        const other = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
         expect(
-            resourceObjectKey(`_downloads_cache/${RESOURCE_ID}-2020-01-01.csv`)
+            resourceObjectKey(`org/ckan/resources/${other}/secret.csv`, RESOURCE_ID)
         ).toBeNull();
-        expect(resourceObjectKey('../secrets')).toBeNull();
-        expect(resourceObjectKey('/etc/passwd')).toBeNull();
-        expect(resourceObjectKey('ckan/resources/a/../../secret')).toBeNull();
+        expect(
+            resourceObjectKey(`_downloads_cache/${RESOURCE_ID}-2020-01-01.csv`, RESOURCE_ID)
+        ).toBeNull();
+        expect(resourceObjectKey('../secrets', RESOURCE_ID)).toBeNull();
+        expect(resourceObjectKey('/etc/passwd', RESOURCE_ID)).toBeNull();
+        expect(resourceObjectKey('ckan/resources/a/../../secret', RESOURCE_ID)).toBeNull();
     });
 });
 

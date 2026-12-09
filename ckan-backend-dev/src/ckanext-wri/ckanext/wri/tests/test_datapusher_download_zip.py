@@ -67,6 +67,26 @@ def test_zip_targets_keep_only_files_stored_on_the_dataset():
     ]
 
 
+def test_zip_targets_reject_another_resources_object_key():
+    package = {
+        "owner_org": "org",
+        "resources": [
+            {
+                "id": "res-1",
+                "url_type": "upload",
+                "key": "org/ckan/resources/other-resource/secret.csv",
+                "url": "forest.csv",
+            }
+        ],
+    }
+    with pytest.raises(ValidationError):
+        zip_targets_for_package(
+            package,
+            ["res-1"],
+            ["org/ckan/resources/other-resource/secret.csv"],
+        )
+
+
 def test_zip_targets_reject_a_resource_from_another_dataset():
     package = {"id": "dataset-1", "resources": []}
     with pytest.raises(ValidationError):
