@@ -54,7 +54,7 @@ export default async function handler(
         return res.status(400).json({ error: 'Invalid file' });
     }
     if (!slug) {
-        return res.status(400).json({ error: 'Invalid file' });
+        slug = 'file';
     }
 
     const packageId = isSafeId(body.packageId) ? body.packageId : null;
