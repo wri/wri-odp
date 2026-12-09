@@ -48,6 +48,25 @@ describe('resolvePresignRequest', () => {
         ).toEqual({ type: 'group-image', key: GROUP_KEY });
     });
 
+    it('allows filenames the uploader produces from a leading symbol or a long name', () => {
+        const hyphenated = 'ckan/storage/uploads/group/-logo-ab12cd34.png';
+        const longName = `ckan/storage/uploads/group/${'a'.repeat(120)}-ab12cd34.png`;
+        expect(
+            resolvePresignRequest({
+                key: hyphenated,
+                isAuthenticated: true,
+                isMinio: false,
+            })
+        ).toEqual({ type: 'group-image', key: hyphenated });
+        expect(
+            resolvePresignRequest({
+                key: longName,
+                isAuthenticated: true,
+                isMinio: false,
+            })
+        ).toEqual({ type: 'group-image', key: longName });
+    });
+
     it('allows the local upload prefix without the ckan segment', () => {
         const key = 'storage/uploads/group/forest-ab12cd.png';
         expect(
