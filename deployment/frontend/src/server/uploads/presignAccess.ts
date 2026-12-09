@@ -6,7 +6,7 @@
 
 const RESOURCE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const GROUP_IMAGE_KEY =
-    /^(?:ckan\/)?storage\/uploads\/group\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.[A-Za-z0-9]{1,16}$/;
+    /^(?:ckan\/)?storage\/uploads\/group\/[A-Za-z0-9_-]{1,1000}\.[A-Za-z0-9]{1,16}$/;
 
 export type PresignTarget =
     | { type: 'resource'; resourceId: string }
