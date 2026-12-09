@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import {
+    contentDisposition,
+    resolvePresignRequest,
+    resourceObjectKey,
+} from '../src/server/uploads/presignAccess';
+
+const RESOURCE_ID = '550e8400-e29b-41d4-a716-446655440000';
+const GROUP_KEY = 'ckan/storage/uploads/group/forest-ab12cd.png';
+
+describe('resolvePresignRequest', () => {
+    it('authorizes a dataset download by resource id and ignores the key', () => {
+        expect(
+            resolvePresignRequest({
+                resourceId: RESOURCE_ID,
+                key: `_downloads_cache/${RESOURCE_ID}-2020-01-01.csv`,
+                isAuthenticated: false,
+                isMinio: false,
+            })
+        ).toEqual({ type: 'resource', resourceId: RESOURCE_ID });
+    });
+
+    it('rejects a caller-supplied object key', () => {
+        expect(
+            resolvePresignRequest({
+                key: `_downloads_cache/${RESOURCE_ID}-2020-01-01.CSV`,
+                isAuthenticated: false,
+                isMinio: false,
+            })
+        ).toEqual({ type: 'error', code: 'UNAUTHORIZED' });
+
+        expect(
+            resolvePresignRequest({
+                key: `org/ckan/resources/${RESOURCE_ID}/file.csv`,
+                isAuthenticated: true,
+                isMinio: false,
+            })
+        ).toEqual({ type: 'error', code: 'FORBIDDEN' });
+    });
+
+    it('allows a signed-in user to preview a group image they uploaded', () => {
+        expect(
+            resolvePresignRequest({
+                key: GROUP_KEY,
+                isAuthenticated: true,
+                isMinio: false,
+            })
+        ).toEqual({ type: 'group-image', key: GROUP_KEY });
+    });
+
+    it('allows the local upload prefix without the ckan segment', () => {
+        const key = 'storage/uploads/group/forest-ab12cd.png';
+        expect(
+            resolvePresignRequest({
+                key,
+                isAuthenticated: true,
+                isMinio: false,
+            })
+        ).toEqual({ type: 'group-image', key });
+    });
+
+    it('drops the bucket segment from a local group-image path', () => {
+        expect(
+            resolvePresignRequest({
+                key: `ckan-dev/${GROUP_KEY}`,
+                isAuthenticated: true,
+                isMinio: true,
+            })
+        ).toEqual({ type: 'group-image', key: GROUP_KEY });
+    });
+
+    it('rejects traversal inside the group prefix', () => {
+        expect(
+            resolvePresignRequest({
+                key: 'ckan/storage/uploads/group/../../_downloads_cache/secret.csv',
+                isAuthenticated: true,
+                isMinio: false,
+            })
+        ).toEqual({ type: 'error', code: 'FORBIDDEN' });
+    });
+});
+
+describe('resourceObjectKey', () => {
+    it('keeps the key stored on a resource', () => {
+        const key = `org/ckan/resources/${RESOURCE_ID}/trees-ab12cd.csv`;
+        expect(resourceObjectKey(key)).toBe(key);
+    });
+
+    it('refuses export cache keys and path escapes', () => {
+        expect(
+            resourceObjectKey(`_downloads_cache/${RESOURCE_ID}-2020-01-01.csv`)
+        ).toBeNull();
+        expect(resourceObjectKey('../secrets')).toBeNull();
+        expect(resourceObjectKey('/etc/passwd')).toBeNull();
+        expect(resourceObjectKey('ckan/resources/a/../../secret')).toBeNull();
+    });
+});
+
+describe('contentDisposition', () => {
+    it('quotes a download filename', () => {
+        expect(contentDisposition('Forest cover.csv')).toBe(
+            'attachment; filename="Forest cover.csv"'
+        );
+    });
+
+    it('strips header and path characters', () => {
+        const header = contentDisposition('a.csv"\r\nLocation: https://evil');
+        expect(header).toBe(
+            'attachment; filename="a.csv___Location_ https___evil"'
+        );
+    });
+});
