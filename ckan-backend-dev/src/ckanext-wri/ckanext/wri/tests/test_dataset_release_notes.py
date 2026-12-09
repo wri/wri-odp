@@ -7,6 +7,9 @@ from ckanext.activity.model import Activity
 
 
 def _dataset(organization_id, **kwargs):
+    kwargs.setdefault(
+        "visibility_type", "private" if kwargs.get("private") else "public"
+    )
     return factories.Dataset(
         owner_org=organization_id,
         technical_notes="http://example.com/technical_notes.pdf",
