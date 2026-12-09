@@ -120,8 +120,8 @@ class ZipKeyGuardTests(unittest.TestCase):
                 },
                 {
                     "minimum": ssl.TLSVersion.TLSv1_2,
-                    "hostname": None,
-                    "check_hostname": False,
+                    "hostname": "1.1.1.1",
+                    "check_hostname": True,
                 },
             ],
         )
