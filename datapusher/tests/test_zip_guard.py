@@ -1,10 +1,11 @@
+import ssl
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tasks.zip_guard import UnsafeZipKey, pinned_get, validated_zip_key
+from tasks.zip_guard import UnsafeZipKey, _wrap_tls, pinned_get, validated_zip_key
 
 
 STORED_KEY = "org/ckan/resources/550e8400-e29b-41d4-a716-446655440000/forest.csv"
@@ -78,6 +79,52 @@ class ZipKeyGuardTests(unittest.TestCase):
             pinned_get(url, resolve=_public, connect=connect, wrap=wrap)
         self.assertEqual(seen["hostname"], "cdn.example.com")
         self.assertTrue(seen["closed"])
+
+    def test_tls_requires_version_1_2(self):
+        seen = []
+        real_create = ssl.create_default_context
+
+        def create_default_context():
+            context = real_create()
+
+            def wrap_socket(raw, server_hostname=None):
+                seen.append(
+                    {
+                        "minimum": context.minimum_version,
+                        "hostname": server_hostname,
+                        "check_hostname": context.check_hostname,
+                    }
+                )
+                raise ConnectionError("stop")
+
+            context.wrap_socket = wrap_socket
+            return context
+
+        original = ssl.create_default_context
+        ssl.create_default_context = create_default_context
+        try:
+            with self.assertRaises(ConnectionError):
+                _wrap_tls(object(), "cdn.example.com")
+            with self.assertRaises(ConnectionError):
+                _wrap_tls(object(), "1.1.1.1")
+        finally:
+            ssl.create_default_context = original
+
+        self.assertEqual(
+            seen,
+            [
+                {
+                    "minimum": ssl.TLSVersion.TLSv1_2,
+                    "hostname": "cdn.example.com",
+                    "check_hostname": True,
+                },
+                {
+                    "minimum": ssl.TLSVersion.TLSv1_2,
+                    "hostname": None,
+                    "check_hostname": False,
+                },
+            ],
+        )
 
     def test_private_resolution_never_connects(self):
         def connect(address, timeout):
