@@ -1,4 +1,5 @@
 import os
+import tempfile
 import boto3
 import zipfile
 from config import config
@@ -38,7 +39,12 @@ def download_from_s3(bucket_name, key, temp_dir):
 def download_from_url(url, temp_dir):
     url = validated_zip_key(url)
     local_filename = urlsplit(url).path.rsplit("/", 1)[-1] or "download"
-    local_path = os.path.join(temp_dir, os.path.basename(local_filename))
+    # Tile URLs share a path such as /download/geotiff and differ only by query
+    # string, so each download needs its own file.
+    fd, local_path = tempfile.mkstemp(
+        prefix="download-", suffix="-{}".format(local_filename[:40]), dir=temp_dir
+    )
+    os.close(fd)
     start_time = time.time()
     import requests
 
