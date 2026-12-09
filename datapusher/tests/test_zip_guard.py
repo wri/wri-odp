@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tasks.zip_guard import UnsafeZipKey, validated_zip_key
+from tasks.zip_guard import UnsafeZipKey, pinned_get, validated_zip_key
 
 
 STORED_KEY = "org/ckan/resources/550e8400-e29b-41d4-a716-446655440000/forest.csv"
@@ -46,6 +46,49 @@ class ZipKeyGuardTests(unittest.TestCase):
         url = "https://internal.example/secret"
         with self.assertRaises(UnsafeZipKey):
             validated_zip_key(url, resolve=lambda host: ["10.0.0.5"])
+
+    def test_connects_to_the_validated_address(self):
+        seen = {}
+
+        def connect(address, timeout):
+            seen["address"] = address
+            raise ConnectionError("stop")
+
+        url = "https://data-api.globalforestwatch.org/dataset/gfw/latest/download/geotiff?tile_id=30N_000E"
+        with self.assertRaises(ConnectionError):
+            pinned_get(url, resolve=_public, connect=connect)
+        self.assertEqual(seen["address"], ("1.1.1.1", 443))
+
+    def test_tls_uses_the_url_hostname(self):
+        seen = {}
+
+        class _Socket:
+            def close(self):
+                seen["closed"] = True
+
+        def connect(address, timeout):
+            return _Socket()
+
+        def wrap(raw, hostname):
+            seen["hostname"] = hostname
+            raise ConnectionError("stop")
+
+        url = "https://cdn.example.com/forest.csv"
+        with self.assertRaises(ConnectionError):
+            pinned_get(url, resolve=_public, connect=connect, wrap=wrap)
+        self.assertEqual(seen["hostname"], "cdn.example.com")
+        self.assertTrue(seen["closed"])
+
+    def test_private_resolution_never_connects(self):
+        def connect(address, timeout):
+            raise AssertionError("connected to {}".format(address))
+
+        with self.assertRaises(UnsafeZipKey):
+            pinned_get(
+                "https://internal.example/secret",
+                resolve=lambda host: ["10.0.0.5"],
+                connect=connect,
+            )
 
 
 if __name__ == "__main__":
