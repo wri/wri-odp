@@ -10,7 +10,7 @@ import time
 from tqdm import tqdm
 
 from prefect import task, get_run_logger, variables
-from tasks.zip_guard import UnsafeZipKey, pinned_get, validated_zip_key
+from tasks.zip_guard import UnsafeZipKey, archive_entry_label, pinned_get, validated_zip_key
 from urllib.parse import urljoin, urlsplit
 
 s3_config = config.get("S3_CONFIG")
@@ -40,9 +40,12 @@ def download_from_url(url, temp_dir):
     url = validated_zip_key(url)
     local_filename = urlsplit(url).path.rsplit("/", 1)[-1] or "download"
     # Tile URLs share a path such as /download/geotiff and differ only by query
-    # string, so each download needs its own file.
+    # string, so each download needs its own file. The zip entry is this
+    # basename, so keep the end of the name and its extension.
     fd, local_path = tempfile.mkstemp(
-        prefix="download-", suffix="-{}".format(local_filename[:40]), dir=temp_dir
+        prefix="download-",
+        suffix="-{}".format(archive_entry_label(local_filename)),
+        dir=temp_dir,
     )
     os.close(fd)
     start_time = time.time()

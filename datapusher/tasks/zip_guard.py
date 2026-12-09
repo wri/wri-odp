@@ -78,6 +78,14 @@ def _https_endpoint(url: str, resolve=None):
     return addresses[0], host, port
 
 
+def archive_entry_label(filename: str, limit: int = 40) -> str:
+    """The end of a download name, so a shortened zip entry keeps its extension."""
+    name = filename or "download"
+    if len(name) <= limit:
+        return name
+    return name[-limit:]
+
+
 def _request_path(url: str) -> str:
     parts = urlsplit(url)
     path = parts.path or "/"
