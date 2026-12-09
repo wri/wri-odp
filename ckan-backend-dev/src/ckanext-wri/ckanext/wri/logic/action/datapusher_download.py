@@ -9,6 +9,7 @@ from ckan.common import config
 from .datapusher_download_zip import  fetch_dataset_entity, get_admin_emails_for_dataset, ERROR_EMAIL_HTML_ADMIN
 
 import datetime
+import re
 import requests
 from urllib.parse import urljoin
 import json
@@ -16,21 +17,41 @@ import json
 import logging
 log = logging.getLogger(__name__)
 
+# Resource ids are interpolated into a statement the worker runs with a
+# sysadmin token. Only an unquoted identifier is accepted.
+_RESOURCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_DOWNLOAD_FORMATS = {"CSV", "XLSX", "XML", "TSV", "JSON", "GeoJSON", "SHP", "KML"}
+_DOWNLOAD_PROVIDERS = {"datastore", "rw"}
+
+
+def datastore_download_sql(resource_id: str) -> str:
+    """SELECT of one datastore table, built from the stored resource id."""
+    if not isinstance(resource_id, str) or not _RESOURCE_ID.fullmatch(resource_id):
+        raise p.toolkit.ValidationError({"resource_id": ["Invalid resource id"]})
+    return 'SELECT * FROM "{}"'.format(resource_id)
+
+
 # TODO: rename this file
 def download_request(context: Context, data_dict: dict[str, Any]):
     log.info("Starting download task")
     format = data_dict.get("format")
     res_id = data_dict.get("resource_id")
     provider = data_dict.get("provider")
-    sql = data_dict.get("sql")
     email = data_dict.get("email")
     rw_id = data_dict.get("rw_id")
     carto_account = data_dict.get("carto_account")
 
-    if None in (format, res_id, provider, sql):
-        raise p.toolkit.ValidationError({"message": "Missing parameters"})
+    if (
+        not isinstance(format, str)
+        or not isinstance(res_id, str)
+        or not isinstance(provider, str)
+        or format not in _DOWNLOAD_FORMATS
+        or provider not in _DOWNLOAD_PROVIDERS
+    ):
+        raise p.toolkit.ValidationError({"message": "Invalid parameters"})
 
     try:
+        p.toolkit.check_access("prefect_download_from_store", context, data_dict)
         resource_dict = p.toolkit.get_action("resource_show")(
             context,
             {
@@ -39,6 +60,10 @@ def download_request(context: Context, data_dict: dict[str, Any]):
         )
     except logic.NotFound:
         return False
+
+    # Caller SQL is ignored. The privileged worker must only read this resource.
+    res_id = resource_dict["id"]
+    sql = datastore_download_sql(res_id)
 
     res_last_modified = resource_dict.get("metadata_modified")
     filename = (res_id + "-" + res_last_modified + "." + format).lower()

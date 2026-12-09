@@ -194,6 +194,20 @@ def dataset_release_notes(context: Context, data_dict: DataDict) -> AuthResult:
     tk.check_access("package_show", context, data_dict)
     return {"success": True}
 
+
+@tk.auth_allow_anonymous_access
+def prefect_download_from_store(context: Context, data_dict: DataDict) -> AuthResult:
+    """Datastore downloads use the same visibility rules as resource_show.
+
+    The worker executes the query with a sysadmin token, so an anonymous
+    caller may only download a resource they are allowed to view.
+    """
+    resource_id = data_dict.get("resource_id")
+    if not isinstance(resource_id, str) or not resource_id:
+        return {"success": False, "msg": tk._("Missing resource_id")}
+    tk.check_access("resource_show", context, {"id": resource_id})
+    return {"success": True}
+
 def download_event_create(context: Context, data_dict: DataDict):
     """ Only sysadmins can create download events """
     return tk.check_access("vocabulary_create", context, data_dict)

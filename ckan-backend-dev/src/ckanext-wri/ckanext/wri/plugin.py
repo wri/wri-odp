@@ -218,6 +218,7 @@ class WriPlugin(plugins.SingletonPlugin):
             "package_create": auth.package_create,
             "download_event_create": auth.download_event_create,
             "dataset_release_notes": auth.dataset_release_notes,
+            "prefect_download_from_store": auth.prefect_download_from_store,
         }
 
     # IValidators
