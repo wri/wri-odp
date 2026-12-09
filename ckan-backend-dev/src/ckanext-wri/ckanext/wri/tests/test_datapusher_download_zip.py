@@ -70,7 +70,7 @@ def test_zip_targets_keep_only_files_stored_on_the_dataset():
 def test_zip_targets_allow_filenames_the_uploader_generates():
     hyphenated = "org/ckan/resources/res-1/-logo-ab12cd34.csv"
     long_name = ("a" * 240) + "-ab12cd34." + ("z" * 16)
-    long_key = "org/ckan/resources/res-1/" + long_name
+    long_key = "org/ckan/resources/res-2/" + long_name
     package = {
         "resources": [
             {"id": "res-1", "url_type": "upload", "key": hyphenated},
