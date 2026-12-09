@@ -116,7 +116,9 @@ async function authorizedResourceKey(
         throw new TRPCError({ code: 'NOT_FOUND' });
     }
 
-    const key = body.success ? resourceObjectKey(storedObjectKey(body.result)) : null;
+    const key = body.success
+        ? resourceObjectKey(storedObjectKey(body.result), resourceId)
+        : null;
     if (!key) {
         throw new TRPCError({ code: 'NOT_FOUND' });
     }

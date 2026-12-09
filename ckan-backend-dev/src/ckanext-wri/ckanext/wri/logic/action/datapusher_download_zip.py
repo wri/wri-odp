@@ -130,6 +130,9 @@ def _metadata_value(record, key):
     return None
 
 
+_KEY_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
+
+
 def _safe_s3_key(key) -> bool:
     return (
         isinstance(key, str)
@@ -141,6 +144,26 @@ def _safe_s3_key(key) -> bool:
         and "://" not in key
         and _S3_KEY.fullmatch(key) is not None
     )
+
+
+def _resource_object_key(key, resource_id) -> bool:
+    """True when the object lives under this resource's storage prefix."""
+    if not isinstance(resource_id, str) or not _safe_s3_key(key):
+        return False
+    parts = key.split("/")
+    try:
+        marker = parts.index("resources")
+    except ValueError:
+        return False
+    if len(parts) != marker + 3 or parts[marker + 1] != resource_id:
+        return False
+    filename = parts[-1]
+    prefix = parts[:marker]
+    if not filename or _KEY_SEGMENT.fullmatch(filename) is None:
+        return False
+    if len(prefix) > 4:
+        return False
+    return all(_KEY_SEGMENT.fullmatch(part) for part in prefix)
 
 
 def _safe_https_url(url) -> bool:
@@ -308,9 +331,15 @@ def targets_for_resource(resource, package):
         return _gfw_urls_for_resource(resource)
 
     if url_type == "upload" or _metadata_value(resource, "key"):
-        stored_key = _metadata_value(resource, "key") or _reconstruct_s3_key(resource, package)
-        if _safe_s3_key(stored_key):
-            return [stored_key]
+        resource_id = resource.get("id")
+        stored_key = _metadata_value(resource, "key")
+        if stored_key:
+            if _resource_object_key(stored_key, resource_id):
+                return [stored_key]
+            return []
+        reconstructed = _reconstruct_s3_key(resource, package)
+        if _resource_object_key(reconstructed, resource_id):
+            return [reconstructed]
         return []
 
     url = _metadata_value(resource, "url")

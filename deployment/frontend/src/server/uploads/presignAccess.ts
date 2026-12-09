@@ -44,8 +44,10 @@ export function resolvePresignRequest(input: {
     return { type: 'group-image', key };
 }
 
-export function resourceObjectKey(key: unknown): string | null {
-    if (typeof key !== 'string') return null;
+const KEY_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
+
+export function resourceObjectKey(key: unknown, resourceId: string): string | null {
+    if (typeof key !== 'string' || !RESOURCE_ID.test(resourceId)) return null;
     const trimmed = key.trim();
     if (!trimmed || trimmed.length > 1024) return null;
     if (trimmed.startsWith('/') || trimmed.includes('://')) return null;
@@ -55,6 +57,17 @@ export function resourceObjectKey(key: unknown): string | null {
     if (/[\u0000-\u001F\u007F\\]/.test(trimmed)) return null;
     const parts = trimmed.split('/');
     if (parts.some((part) => part === '' || part === '.' || part === '..')) {
+        return null;
+    }
+    // Uploads live at [prefix/]resources/<this resource id>/<filename>. A key
+    // copied from another resource is not signed.
+    const marker = parts.indexOf('resources');
+    if (marker < 0 || parts.length !== marker + 3) return null;
+    if (parts[marker + 1] !== resourceId) return null;
+    const filename = parts[marker + 2];
+    const prefix = parts.slice(0, marker);
+    if (!filename || !KEY_SEGMENT.test(filename)) return null;
+    if (prefix.length > 4 || prefix.some((part) => !KEY_SEGMENT.test(part))) {
         return null;
     }
     return trimmed;
