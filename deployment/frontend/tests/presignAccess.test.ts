@@ -108,6 +108,14 @@ describe('resourceObjectKey', () => {
         );
     });
 
+    it('keeps filenames the uploader generates from a leading symbol or a long name', () => {
+        const hyphenated = `org/ckan/resources/${RESOURCE_ID}/-logo-ab12cd34.csv`;
+        const longName = `${'a'.repeat(240)}-ab12cd34.${'z'.repeat(16)}`;
+        const longKey = `org/ckan/resources/${RESOURCE_ID}/${longName}`;
+        expect(resourceObjectKey(hyphenated, RESOURCE_ID)).toBe(hyphenated);
+        expect(resourceObjectKey(longKey, RESOURCE_ID)).toBe(longKey);
+    });
+
     it('refuses another resource key, the export cache, and path escapes', () => {
         const other = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
         expect(
