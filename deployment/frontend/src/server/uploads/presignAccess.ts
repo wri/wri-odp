@@ -45,6 +45,9 @@ export function resolvePresignRequest(input: {
 }
 
 const KEY_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
+// sign-s3 writes `{slug}-{8 hex}.{ext}`. slugify keeps a leading hyphen, and a
+// 240-character basename plus the suffix and extension is 266 characters.
+const FILE_NAME = /^[A-Za-z0-9-][A-Za-z0-9._-]{0,265}$/;
 
 export function resourceObjectKey(key: unknown, resourceId: string): string | null {
     if (typeof key !== 'string' || !RESOURCE_ID.test(resourceId)) return null;
@@ -66,7 +69,7 @@ export function resourceObjectKey(key: unknown, resourceId: string): string | nu
     if (parts[marker + 1] !== resourceId) return null;
     const filename = parts[marker + 2];
     const prefix = parts.slice(0, marker);
-    if (!filename || !KEY_SEGMENT.test(filename)) return null;
+    if (!filename || !FILE_NAME.test(filename)) return null;
     if (prefix.length > 4 || prefix.some((part) => !KEY_SEGMENT.test(part))) {
         return null;
     }
