@@ -2,7 +2,11 @@ from typing import Optional
 from urllib.parse import urlsplit, urlunsplit
 from prefect import flow, task, get_run_logger
 from helpers import get_url, check_response
-from tasks.sql_guard import UnsafeDownloadSql, validated_download_sql
+from tasks.sql_guard import (
+    UnsafeDownloadSql,
+    validated_carto_account,
+    validated_download_sql,
+)
 import requests
 import numpy as np
 
@@ -17,13 +21,18 @@ def query_datastore(
     carto_account: str = "",
     format: str = "",
     resource_id: str = "",
+    table_name: str = "",
 ):
     logger = get_run_logger()
 
-    # The API token can read every datastore table. Only the SELECT for this
-    # resource, produced by prefect_download_from_store, is executed.
+    # The API token can read every datastore table. Only the SELECT for the
+    # table prefect_download_from_store authorized is executed. That table is
+    # the resource id for datastore and the Resource Watch tableName for Carto.
+    expected_table = table_name or resource_id
     try:
-        sql = validated_download_sql(sql, resource_id)
+        sql = validated_download_sql(sql, expected_table)
+        if provider == "rw":
+            carto_account = validated_carto_account(carto_account)
     except UnsafeDownloadSql:
         logger.error("Rejected download SQL")
         raise

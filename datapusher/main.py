@@ -129,6 +129,7 @@ def convert_store_to_file(
     format,
     filename,
     download_filename,
+    table_name="",
 ):
     try:
         logger = get_run_logger()
@@ -143,6 +144,7 @@ def convert_store_to_file(
             carto_account,
             format,
             resource_id,
+            table_name,
         )
         with tempfile.TemporaryDirectory() as tmp_dir:
             logger.info("Converting data..." + " " + format)
