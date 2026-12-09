@@ -88,10 +88,7 @@ def _request_path(url: str) -> str:
 
 def _wrap_tls(raw, hostname):
     context = ssl.create_default_context()
-    if hasattr(ssl, "TLSVersion"):
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-    else:
-        context.options |= ssl.OP_NO_TLSv1 | ssl.OP_NO_TLSv1_1
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         ipaddress.ip_address(hostname)
         is_ip = True
