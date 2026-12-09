@@ -5,7 +5,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tasks.zip_guard import UnsafeZipKey, _wrap_tls, pinned_get, validated_zip_key
+from tasks.zip_guard import (
+    UnsafeZipKey,
+    _wrap_tls,
+    archive_entry_label,
+    pinned_get,
+    validated_zip_key,
+)
 
 
 STORED_KEY = "org/ckan/resources/550e8400-e29b-41d4-a716-446655440000/forest.csv"
@@ -13,6 +19,17 @@ STORED_KEY = "org/ckan/resources/550e8400-e29b-41d4-a716-446655440000/forest.csv
 
 def _public(host):
     return ["1.1.1.1"]
+
+
+class ArchiveEntryLabelTests(unittest.TestCase):
+    def test_keeps_the_extension_of_a_long_name(self):
+        long_csv = ("a" * 80) + ".csv"
+        self.assertTrue(archive_entry_label(long_csv).endswith(".csv"))
+        self.assertEqual(len(archive_entry_label(long_csv)), 40)
+
+    def test_keeps_a_short_name(self):
+        self.assertEqual(archive_entry_label("forest.csv"), "forest.csv")
+        self.assertEqual(archive_entry_label("geotiff"), "geotiff")
 
 
 class ZipKeyGuardTests(unittest.TestCase):
