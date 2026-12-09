@@ -144,7 +144,7 @@ export default function DatasetV2Page({
     return (
         <>
             <Head>
-                <title>Datasets V2 | {datasetTitle}</title>
+                <title>Datasets | {datasetTitle}</title>
             </Head>
             <DatasetV2Layout banner={banner}>
                 <DatasetV2Content

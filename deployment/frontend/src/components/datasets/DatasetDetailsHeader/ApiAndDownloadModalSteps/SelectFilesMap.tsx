@@ -64,6 +64,8 @@ type SelectFilesMapProps = {
     onSelectTilesInArea?: (bbox: [number, number, number, number]) => void;
     /** Copy shown in the selection bar when no tile is selected. */
     emptySelectionMessage?: string;
+    /** Single-tile selection: no area draw tool and no "Select all" button. */
+    singleSelect?: boolean;
 };
 
 type ViewMode = 'map' | 'list';
@@ -118,6 +120,7 @@ export default function SelectFilesMap({
     onClearAllTiles,
     onSelectTilesInArea,
     emptySelectionMessage,
+    singleSelect = false,
 }: SelectFilesMapProps) {
     const { setValue } = formObj;
     const [cursor, setCursor] = useState('grab');
@@ -200,6 +203,10 @@ export default function SelectFilesMap({
     });
 
     const handleSelectAll = useCallback(() => {
+        if (singleSelect) {
+            return;
+        }
+
         if (onSelectAllTiles) {
             onSelectAllTiles();
             return;
@@ -210,7 +217,7 @@ export default function SelectFilesMap({
                 onToggleResource(geojson.datafile);
             }
         });
-    }, [geojsons, onToggleResource, onSelectAllTiles]);
+    }, [geojsons, onToggleResource, onSelectAllTiles, singleSelect]);
 
     const handleClearAll = useCallback(() => {
         if (onClearAllTiles) {
@@ -498,7 +505,7 @@ export default function SelectFilesMap({
                                 setValue('bbox', null);
                             }}
                             displayControlsDefault={false}
-                            controls={{ polygon: true }}
+                            controls={singleSelect ? {} : { polygon: true }}
                             onModeChange={onModeChange}
                             defaultMode="simple_select"
                             onCreate={onUpdate}
@@ -587,6 +594,7 @@ export default function SelectFilesMap({
                     onSelectAll={handleSelectAll}
                     onClearAll={handleClearAll}
                     emptyMessage={emptySelectionMessage}
+                    singleSelect={singleSelect}
                 />
             </div>
         </>

@@ -40,7 +40,7 @@ export type DataApiTilesState = {
  */
 export function useDataApiTiles(
     resources: Resource[],
-    { enabled = true }: { enabled?: boolean } = {}
+    { enabled = true, includeSizes = true }: { enabled?: boolean; includeSizes?: boolean } = {}
 ): DataApiTilesState {
     const pendingResources = useMemo(
         () =>
@@ -88,7 +88,7 @@ export function useDataApiTiles(
                     version: resource.data_api_version,
                     assetId: resource.data_api_asset_id,
                 },
-                { enabled: enabled && Boolean(resource.data_api_dataset_id) }
+                { enabled: enabled && includeSizes && Boolean(resource.data_api_dataset_id) }
             )
         )
     );
@@ -105,7 +105,7 @@ export function useDataApiTiles(
         sizeResources.map((resource) =>
             t.dataApi.getResourceSize(
                 { url: getResourceSizeProbeUrl(resource) ?? '' },
-                { enabled: enabled && Boolean(resource.url) }
+                { enabled: enabled && includeSizes && Boolean(resource.url) }
             )
         )
     );

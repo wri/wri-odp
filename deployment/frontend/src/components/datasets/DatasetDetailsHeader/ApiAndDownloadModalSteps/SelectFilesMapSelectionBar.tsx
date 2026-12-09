@@ -16,6 +16,8 @@ type SelectFilesMapSelectionBarProps = {
     onClearAll: () => void;
     /** Shown when nothing is selected; defaults to the download wording. */
     emptyMessage?: string;
+    /** Single-tile selection: hides the "Select all" button. */
+    singleSelect?: boolean;
 };
 
 export default function SelectFilesMapSelectionBar({
@@ -25,6 +27,7 @@ export default function SelectFilesMapSelectionBar({
     onSelectAll,
     onClearAll,
     emptyMessage = 'Select at least one tile to download',
+    singleSelect = false,
 }: SelectFilesMapSelectionBarProps) {
     return (
         <div
@@ -66,14 +69,16 @@ export default function SelectFilesMapSelectionBar({
                         ? `${selectedCount}/${totalCount} tiles selected`
                         : 'No tiles selected'}
                 </span>
-                <Button variant="secondary" size="default" onClick={onSelectAll}>
-                    Select all
-                </Button>
+                {!singleSelect && (
+                    <Button variant="secondary" size="default" onClick={onSelectAll}>
+                        Select all
+                    </Button>
+                )}
                 {selectedCount > 0 && (
                     <Button variant="secondary" size="default" onClick={onClearAll}>
                         Clear all
                     </Button>
-                )}
+                )}{' '}
             </div>
 
             <div
@@ -88,7 +93,9 @@ export default function SelectFilesMapSelectionBar({
                     ? selectedTotalBytes > 0
                         ? `Estimated size: ${formatFileSize(selectedTotalBytes)}`
                         : null
-                    : emptyMessage}
+                    : singleSelect
+                      ? null
+                      : emptyMessage}
             </div>
         </div>
     );

@@ -69,6 +69,10 @@ export function isDataApiResource(resource: ResourceLike): boolean {
     return hasResourceType(resource, 'data-api-dataset');
 }
 
+export function isReferenceLayerResource(resource: ResourceLike): boolean {
+    return hasResourceType(resource, 'reference-layer');
+}
+
 /**
  * A Google Earth Engine asset. These are not downloadable: users copy the asset
  * id and use it inside the Earth Engine Code Editor.
