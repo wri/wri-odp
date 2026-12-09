@@ -89,14 +89,8 @@ def _request_path(url: str) -> str:
 def _wrap_tls(raw, hostname):
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
-    try:
-        ipaddress.ip_address(hostname)
-        is_ip = True
-    except ValueError:
-        is_ip = False
-    if is_ip:
-        context.check_hostname = False
-        return context.wrap_socket(raw)
+    # An IP literal is the name to verify: the certificate must list it in a
+    # subjectAltName. Hostname checking stays on for both names and addresses.
     return context.wrap_socket(raw, server_hostname=hostname)
 
 
