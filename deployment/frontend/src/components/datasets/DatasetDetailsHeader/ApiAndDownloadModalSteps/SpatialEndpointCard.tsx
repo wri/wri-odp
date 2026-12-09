@@ -230,6 +230,7 @@ export default function SpatialEndpointCard({
                         geojsons={geojsons}
                         formObj={formObj}
                         onToggleResource={toggleResourceByMap}
+                        onClearAllTiles={() => setSelectedMapResourceIds([])}
                         emptySelectionMessage="Select at least one tile to generate an endpoint"
                         singleSelect
                     />

@@ -104,7 +104,7 @@ export const getSnippetByEndpoint = ({
         (endpoint.resource
             ? `${ckanBaseUrl}/resource_show?id=${endpoint.resource.id}`
             : endpoint.url);
-    const isGfw = url.includes('data-api.globalforestwatch.org');
+    const isGfw = new URL(url, 'http://localhost').hostname === 'data-api.globalforestwatch.org';
 
     return buildSnippet(url, 'GET', '', isGfw);
 };

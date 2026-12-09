@@ -5,7 +5,11 @@ import {
     getTileEndpoint,
     getTileSnippet,
 } from '../src/components/datasets/DatasetDetailsHeader/ApiAndDownloadModalSteps/dataApiEndpoint.utils';
-import { buildEndpoints } from '../src/components/datasets/DatasetDetailsHeader/ApiAndDownloadModalSteps/selectEndpoints.utils';
+import {
+    buildEndpoints,
+    getSnippetByEndpoint,
+} from '../src/components/datasets/DatasetDetailsHeader/ApiAndDownloadModalSteps/selectEndpoints.utils';
+import { getJsSnippet } from '@/components/datasets-v1/sections/APIEndpoint';
 
 vi.mock('@/components/datasets-v1/sections/APIEndpoint', () => ({
     getJsSnippet: vi.fn(),
@@ -36,6 +40,24 @@ describe('tile API examples', () => {
     });
 
     describe('API endpoints', () => {
+        it.each([
+            ['https://data-api.globalforestwatch.org/dataset/example', true],
+            ['https://DATA-API.GLOBALFORESTWATCH.ORG/dataset/example', true],
+            ['https://data-api.globalforestwatch.org.example.com/', false],
+            ['https://other.data-api.globalforestwatch.org/', false],
+            ['https://data-api.globalforestwatch.org@example.com/', false],
+            ['https://example.com/data-api.globalforestwatch.org', false],
+            ['https://example.com/?host=data-api.globalforestwatch.org', false],
+            ['/api/3/action/package_show?id=example', false],
+        ])('identifies the GFW API host in %s', (url, isGfw) => {
+            getSnippetByEndpoint({
+                endpoint: { title: '', description: '', url },
+                tab: 'javascript',
+                ckanBaseUrl: '/api/3/action',
+            });
+            expect(getJsSnippet).toHaveBeenLastCalledWith(url, 'GET', '', isGfw);
+        });
+
         it('excludes reference layers while keeping dataset metadata and data files', () => {
             const dataset: WriDataset = {
                 id: 'dataset-id',
