@@ -2554,13 +2554,21 @@ export async function fetchDatasetCollabIds(datasetId: string, userApiKey: strin
     return collaborators.result.map((collaborator) => collaborator.user_id);
 }
 
-export async function getDatasetReleaseNotes({ id }: { id: string }) {
+export async function getDatasetReleaseNotes({
+    id,
+    apiKey,
+}: {
+    id: string;
+    apiKey?: string;
+}) {
     const url = `${env.CKAN_URL}/api/3/action/dataset_release_notes?id=${id}`;
-    const response = await fetch(url, {
-        headers: {
-            'Content-Type': 'application/json',
-        },
-    });
+    const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+    };
+    if (apiKey) {
+        headers.Authorization = apiKey;
+    }
+    const response = await fetch(url, { headers });
 
     const releaseNotes: CkanResponse<{ release_notes: string; date: string }[]> =
         await response.json();

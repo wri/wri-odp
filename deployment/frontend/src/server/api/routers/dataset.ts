@@ -1895,7 +1895,10 @@ export const DatasetRouter = createTRPCRouter({
   getDatasetReleaseNotes: publicProcedure
     .input(z.object({ id: z.string() }))
     .query(async ({ input, ctx }) => {
-      return getDatasetReleaseNotes(input);
+      return getDatasetReleaseNotes({
+        id: input.id,
+        apiKey: ctx.session?.user.apikey,
+      });
     }),
   resourceLocationSearch: publicProcedure
     .input(
