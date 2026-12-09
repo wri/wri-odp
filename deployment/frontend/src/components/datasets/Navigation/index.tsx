@@ -1,17 +1,12 @@
 import { useRouter } from 'next/router';
 import { Navbar, Search, Button } from '@worldresources/wri-design-systems';
-import { useState, type ComponentPropsWithoutRef, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useSession } from 'next-auth/react';
 import LoginModal from '@/components/_shared/LoginModal';
 import NavigationUserMenu from './UserMenu';
 import WriLogo from '@/components/icons/WriLogo';
 import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import Image from 'next/image';
-
-// Use document navigation until the dataset page's client-side transition issue is resolved.
-function NavigationLink({ to: _to, ...props }: ComponentPropsWithoutRef<'a'> & { to?: string }) {
-    return <a {...props} />;
-}
 
 export default function Navigation() {
     const router = useRouter();
@@ -41,7 +36,7 @@ export default function Navigation() {
     return (
         <>
             <Navbar
-                linkRouter={NavigationLink}
+                linkRouter="a"
                 pathname={pathname}
                 onNavbarHeightChange={(height) => {
                     document.documentElement.style.setProperty(
