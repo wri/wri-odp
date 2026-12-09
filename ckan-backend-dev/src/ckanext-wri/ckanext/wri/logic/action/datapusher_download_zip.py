@@ -131,6 +131,9 @@ def _metadata_value(record, key):
 
 
 _KEY_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
+# sign-s3 writes `{slug}-{8 hex}.{ext}`. slugify keeps a leading hyphen, and a
+# 240-character basename plus the suffix and extension is 266 characters.
+_FILE_NAME = re.compile(r"^[A-Za-z0-9-][A-Za-z0-9._-]{0,265}$")
 
 
 def _safe_s3_key(key) -> bool:
@@ -159,7 +162,7 @@ def _resource_object_key(key, resource_id) -> bool:
         return False
     filename = parts[-1]
     prefix = parts[:marker]
-    if not filename or _KEY_SEGMENT.fullmatch(filename) is None:
+    if not filename or _FILE_NAME.fullmatch(filename) is None:
         return False
     if len(prefix) > 4:
         return False
