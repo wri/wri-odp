@@ -19,13 +19,14 @@ def _dataset(organization_id, **kwargs):
     kwargs.setdefault(
         "visibility_type", "private" if kwargs.get("private") else "public"
     )
-    return factories.Dataset(
-        owner_org=organization_id,
-        technical_notes="http://example.com/technical_notes.pdf",
-        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
-        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
-        **kwargs,
-    )
+    with mock.patch("ckan.plugins.toolkit.mail_user"):
+        return factories.Dataset(
+            owner_org=organization_id,
+            technical_notes="http://example.com/technical_notes.pdf",
+            authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+            maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+            **kwargs,
+        )
 
 
 def _anon_context():
