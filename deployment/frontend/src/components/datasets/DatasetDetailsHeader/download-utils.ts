@@ -567,6 +567,40 @@ export function tileToGfwDownloadUrl(
     return `https://data-api.globalforestwatch.org/dataset/${encodeURIComponent(datasetId)}/${encodeURIComponent(version)}/download/${encodeURIComponent(format)}?grid=${grid1}/${grid2}&tile_id=${tileId}&pixel_meaning=${pixelMeaning}`;
 }
 
+const GFW_DOWNLOAD_PATH = /^\/dataset\/([^/]+)\/([^/]+)\/download\/([^/]+)\/?$/;
+
+/**
+ * Rewrites a direct GFW tile URL to the same-origin download proxy, which
+ * attaches the API key. Other URLs are returned unchanged.
+ */
+export function toDataApiDownloadProxyUrl(rawUrl: string): string {
+    try {
+        const url = new URL(rawUrl);
+        if (url.hostname !== 'data-api.globalforestwatch.org') {
+            return rawUrl;
+        }
+        const match = GFW_DOWNLOAD_PATH.exec(url.pathname);
+        const grid = url.searchParams.get('grid');
+        const tileId = url.searchParams.get('tile_id');
+        const pixelMeaning = url.searchParams.get('pixel_meaning');
+        if (!match || !grid || !tileId || !pixelMeaning) {
+            return rawUrl;
+        }
+        const [, dataset, version, format] = match;
+        const params = new URLSearchParams({
+            dataset: dataset!,
+            version: version!,
+            format: format!,
+            grid,
+            tile_id: tileId,
+            pixel_meaning: pixelMeaning,
+        });
+        return `/api/data-api-download?${params.toString()}`;
+    } catch {
+        return rawUrl;
+    }
+}
+
 const TILE_ID_RE = /^(\d+)([NSns])_(\d+)([EWew])$/;
 
 /**
