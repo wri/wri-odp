@@ -1,4 +1,5 @@
 import { type Resource } from '@/interfaces/dataset.interface';
+import { toDataApiDownloadProxyUrl } from '@/components/datasets/DatasetDetailsHeader/download-utils';
 import { api } from '@/utils/api';
 import { useState } from 'react';
 
@@ -105,8 +106,10 @@ export function useDirectDownload() {
                     }
 
                     if (resource.url) {
-                        // Non-DX S3 or any external file – download as-is.
-                        return { filename, url: resource.url };
+                        // GFW tile links are stored as the public download URL,
+                        // which rejects requests that have no API key. The proxy
+                        // adds the key on the server.
+                        return { filename, url: toDataApiDownloadProxyUrl(resource.url) };
                     }
 
                     throw new Error(`Resource "${filename}" has no download URL.`);

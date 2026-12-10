@@ -16,6 +16,7 @@ import {
     isGeeAssetResource,
     isTileCacheResource,
     tileToBbox,
+    toDataApiDownloadProxyUrl,
 } from '../src/components/datasets/DatasetDetailsHeader/download-utils';
 
 const TILE =
@@ -304,5 +305,23 @@ describe('download-utils size estimation', () => {
         expect(formatFileSize(2048)).toBe('2.0 KB');
         expect(formatFileSize(2 * 1024 * 1024)).toBe('2.0 MB');
         expect(formatFileSize(3 * 1024 * 1024 * 1024)).toBe('3.00 GB');
+    });
+});
+
+describe('toDataApiDownloadProxyUrl', () => {
+    it('routes a GFW tile download through the server proxy', () => {
+        const raw =
+            'https://data-api.globalforestwatch.org/dataset/gfw_forest_carbon_net_flux/v20240402/download/geotiff?grid=10/40000&tile_id=10N_080W&pixel_meaning=Mg_CO2e_ha-1';
+
+        expect(toDataApiDownloadProxyUrl(raw)).toBe(
+            '/api/data-api-download?dataset=gfw_forest_carbon_net_flux&version=v20240402&format=geotiff&grid=10%2F40000&tile_id=10N_080W&pixel_meaning=Mg_CO2e_ha-1'
+        );
+    });
+
+    it('leaves other URLs unchanged', () => {
+        expect(toDataApiDownloadProxyUrl('https://example.com/file.tif')).toBe(
+            'https://example.com/file.tif'
+        );
+        expect(toDataApiDownloadProxyUrl('not a url')).toBe('not a url');
     });
 });
