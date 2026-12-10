@@ -8,8 +8,10 @@ from ckan.lib.mailer import mail_recipient
 from ckan.common import config
 
 import datetime
+import os
+import re
 import requests
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 import json
 import hashlib
 
@@ -90,75 +92,324 @@ def get_admin_emails_for_dataset(dataset_id: str) -> list[str]:
                         admin_email.append(users_obj.get("email"))
     return admin_email
 
-def _resolve_s3_key_for_resource(resource_id: str, dataset_id: str, context: Context) -> str | None:
-    """Resolve the S3 key or URL for a resource.
+_S3_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,1023}$")
+_GFW_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_TILE_PART = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_VERSION_IN_TILE = re.compile(r"/[^/]+/(v\d[^/]*)/raster/")
+_GFW_DOWNLOAD = re.compile(
+    r"^https://data-api\.globalforestwatch\.org/dataset/"
+    r"(?P<dataset>[A-Za-z0-9._-]{1,128})/"
+    r"(?P<version>[A-Za-z0-9._-]{1,128})/download/"
+    r"(?P<fmt>[A-Za-z0-9._-]{1,128})"
+    r"\?grid=(?P<grid1>[A-Za-z0-9._-]{1,128})/(?P<grid2>[A-Za-z0-9._-]{1,128})"
+    r"&tile_id=(?P<tile>[A-Za-z0-9._-]{1,128})"
+    r"&pixel_meaning=(?P<pixel>[A-Za-z0-9._-]{1,128})$"
+)
+_BLOCKED_HOSTS = {
+    "localhost",
+    "metadata",
+    "metadata.google.internal",
+    "minio",
+    "host.docker.internal",
+}
 
-    Resolution order:
-    1. Use the 'key' extra set by the frontend during direct-to-S3 upload — this
-       is the exact S3 object path and is the most reliable source.
-    2. Fall back to reconstructing the path from `url` + aws_storage_path config,
-       which mirrors the upload_to_key() logic in ckanext-s3filestore.
-    3. For non-upload resources, return the raw URL directly.
-    """
-    import os
-    import ckan.model as model
 
-    # Query directly without state filter so draft/pending resources are found too
-    resource_obj = model.Session.query(model.Resource).filter_by(id=resource_id).first()
-    if not resource_obj:
-        log.warning("Resource %s not found in DB", resource_id)
+def _metadata_value(record, key):
+    if not isinstance(record, dict):
         return None
-    extras = resource_obj.extras or {}
-    url_type = getattr(resource_obj, "url_type", None) or extras.get("url_type")
-    raw_url = resource_obj.url
-    log.info("Resource %s: url_type=%r raw_url=%r extras_key=%r", resource_id, url_type, raw_url, extras.get("key"))
-
-    if url_type == "upload":
-        # Prefer the explicit S3 key stored by the frontend upload flow
-        s3_key = extras.get("key")
-        if s3_key:
-            log.info("Using key extra for resource %s: %s", resource_id, s3_key)
-            return s3_key
-
-        # Fall back: reconstruct from url + aws_storage_path config
-        if not raw_url:
-            return None
-        filename = raw_url
-        if filename.startswith("http"):
-            # resource_show may have transformed the url — extract just the filename
-            parts = filename.split("/download/")
-            filename = parts[1] if len(parts) == 2 else filename.rsplit("/", 1)[-1]
-        storage_path_prefix = config.get("ckanext.s3filestore.aws_storage_path", "") or ""
-        storage_path = os.path.join(storage_path_prefix, "resources") if storage_path_prefix else "resources"
-        filepath = os.path.join(storage_path, resource_id, filename)
-        # The WRI s3filestore fork prepends owner_org UUID when uploading
-        try:
-            package = p.toolkit.get_action("package_show")(
-                {"ignore_auth": True}, {"id": dataset_id}
-            )
-            owner_org = package.get("owner_org")
-            if owner_org:
-                filepath = os.path.join(str(owner_org), filepath)
-        except Exception as e:
-            log.warning("Could not get owner_org for dataset %s: %s", dataset_id, e)
-        log.info("Resolved S3 key (reconstructed) for resource %s: %s", resource_id, filepath)
-        return filepath
-
-    if raw_url and raw_url.startswith("http"):
-        return raw_url
+    value = record.get(key)
+    if value not in (None, ""):
+        return value
+    extras = record.get("extras")
+    if isinstance(extras, dict) and extras.get(key) not in (None, ""):
+        return extras.get(key)
+    if isinstance(extras, list):
+        for extra in extras:
+            if isinstance(extra, dict) and extra.get("key") == key and extra.get("value") not in (None, ""):
+                return extra.get("value")
     return None
 
 
-def _resolve_keys_from_resource_ids(resource_ids: list[str], dataset_id: str, context: Context) -> list[str]:
-    """Resolve S3 keys or URLs from resource IDs."""
-    keys = []
-    for res_id in resource_ids:
-        key = _resolve_s3_key_for_resource(res_id, dataset_id, context)
-        if key:
-            keys.append(key)
-        else:
-            log.warning("Could not resolve S3 key for resource %s", res_id)
-    return keys
+_KEY_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$")
+# sign-s3 writes `{slug}-{8 hex}.{ext}`. slugify keeps a leading hyphen, and a
+# 240-character basename plus the suffix and extension is 266 characters.
+_FILE_NAME = re.compile(r"^[A-Za-z0-9-][A-Za-z0-9._-]{0,265}$")
+
+
+def _safe_s3_key(key) -> bool:
+    return (
+        isinstance(key, str)
+        and ".." not in key
+        and not key.startswith("/")
+        and not key.startswith("_downloads_cache")
+        and "\\" not in key
+        and "//" not in key
+        and "://" not in key
+        and _S3_KEY.fullmatch(key) is not None
+    )
+
+
+def _resource_object_key(key, resource_id) -> bool:
+    """True when the object lives under this resource's storage prefix."""
+    if not isinstance(resource_id, str) or not _safe_s3_key(key):
+        return False
+    parts = key.split("/")
+    try:
+        marker = parts.index("resources")
+    except ValueError:
+        return False
+    if len(parts) != marker + 3 or parts[marker + 1] != resource_id:
+        return False
+    filename = parts[-1]
+    prefix = parts[:marker]
+    if not filename or _FILE_NAME.fullmatch(filename) is None:
+        return False
+    if len(prefix) > 4:
+        return False
+    return all(_KEY_SEGMENT.fullmatch(part) for part in prefix)
+
+
+def _safe_https_url(url) -> bool:
+    if (
+        not isinstance(url, str)
+        or len(url) > 2048
+        or "\x00" in url
+        or any(char.isspace() for char in url)
+    ):
+        return False
+    parts = urljoin_parts(url)
+    return parts is not None
+
+
+def urljoin_parts(url):
+    from urllib.parse import urlsplit
+    import ipaddress
+
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower().rstrip(".")
+    if (
+        parts.scheme != "https"
+        or parts.username
+        or parts.password
+        or parts.port not in (None, 443)
+        or not host
+        or "." not in host
+        or host in _BLOCKED_HOSTS
+        or host.endswith(".internal")
+        or host.endswith(".local")
+        or ".." in parts.path.split("/")
+    ):
+        return None
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None and not literal.is_global:
+        return None
+    return parts
+
+
+def _gfw_download_url(tile_path, dataset_id, version):
+    if (
+        not isinstance(tile_path, str)
+        or not isinstance(dataset_id, str)
+        or not isinstance(version, str)
+        or _GFW_PART.fullmatch(dataset_id) is None
+        or _GFW_PART.fullmatch(version) is None
+    ):
+        return None
+    parts = tile_path.split("/")
+    if len(parts) < 12:
+        return None
+    filename, fmt, pixel, grid2, grid1 = parts[-1], parts[-2], parts[-3], parts[-4], parts[-5]
+    if not all(_TILE_PART.fullmatch(part) for part in (filename, fmt, pixel, grid2, grid1)):
+        return None
+    tile_id = filename.rsplit(".", 1)[0]
+    if not tile_id or tile_id == filename:
+        return None
+    return (
+        "https://data-api.globalforestwatch.org/dataset/{}/{}/download/{}"
+        "?grid={}/{}&tile_id={}&pixel_meaning={}"
+    ).format(
+        quote(dataset_id, safe=""),
+        quote(version, safe=""),
+        quote(fmt, safe=""),
+        quote(grid1, safe=""),
+        quote(grid2, safe=""),
+        quote(tile_id, safe=""),
+        quote(pixel, safe=""),
+    )
+
+
+def _version_from_tile(tile_path):
+    if not isinstance(tile_path, str):
+        return None
+    match = _VERSION_IN_TILE.search(tile_path)
+    if not match:
+        return None
+    version = match.group(1)
+    if _GFW_PART.fullmatch(version) is None:
+        return None
+    return version
+
+
+def _stored_tiles(resource):
+    raw = _metadata_value(resource, "data_api_tiles")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if not isinstance(raw, list):
+        return []
+    return [tile for tile in raw if isinstance(tile, str)]
+
+
+def _gfw_urls_for_resource(resource):
+    dataset_id = _metadata_value(resource, "data_api_dataset_id")
+    if not isinstance(dataset_id, str):
+        return []
+    stored_version = _metadata_value(resource, "data_api_version")
+    urls = []
+    for tile in _stored_tiles(resource):
+        version = stored_version if isinstance(stored_version, str) and stored_version.strip() else _version_from_tile(tile)
+        if isinstance(version, str):
+            version = version.strip()
+        url = _gfw_download_url(tile, dataset_id.strip(), version)
+        if url:
+            urls.append(url)
+    return urls
+
+
+def _reconstruct_s3_key(resource, package):
+    raw_url = _metadata_value(resource, "url")
+    if not isinstance(raw_url, str) or not raw_url:
+        return None
+    filename = raw_url
+    if filename.startswith("http"):
+        parts = filename.split("/download/")
+        filename = parts[1] if len(parts) == 2 else filename.rsplit("/", 1)[-1]
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        return None
+    storage_path_prefix = config.get("ckanext.s3filestore.aws_storage_path", "") or ""
+    storage_path = os.path.join(storage_path_prefix, "resources") if storage_path_prefix else "resources"
+    resource_id = resource.get("id")
+    if not isinstance(resource_id, str) or not resource_id:
+        return None
+    filepath = os.path.join(storage_path, resource_id, filename)
+    owner_org = package.get("owner_org") if isinstance(package, dict) else None
+    if owner_org:
+        filepath = os.path.join(str(owner_org), filepath)
+    return filepath
+
+
+def _gfw_url_matches_resource(url, resource):
+    """A caller tile URL is kept only for this resource's GFW dataset."""
+    if not isinstance(url, str):
+        return False
+    match = _GFW_DOWNLOAD.fullmatch(url)
+    if not match:
+        return False
+    dataset_id = _metadata_value(resource, "data_api_dataset_id")
+    if not isinstance(dataset_id, str) or match.group("dataset") != dataset_id.strip():
+        return False
+    version = _metadata_value(resource, "data_api_version")
+    if isinstance(version, str) and version.strip() and match.group("version") != version.strip():
+        return False
+    tiles = _stored_tiles(resource)
+    if tiles:
+        return url in _gfw_urls_for_resource(resource)
+    return True
+
+
+def targets_for_resource(resource, package):
+    """Download targets stored on one resource. Caller-supplied keys are not used."""
+    if not isinstance(resource, dict):
+        return []
+    url_type = _metadata_value(resource, "url_type") or _metadata_value(resource, "type") or ""
+    if not isinstance(url_type, str):
+        url_type = ""
+    url_type = url_type.lower()
+    if url_type == "data-api-dataset":
+        return _gfw_urls_for_resource(resource)
+
+    if url_type == "upload" or _metadata_value(resource, "key"):
+        resource_id = resource.get("id")
+        stored_key = _metadata_value(resource, "key")
+        if stored_key:
+            if _resource_object_key(stored_key, resource_id):
+                return [stored_key]
+            return []
+        reconstructed = _reconstruct_s3_key(resource, package)
+        if _resource_object_key(reconstructed, resource_id):
+            return [reconstructed]
+        return []
+
+    url = _metadata_value(resource, "url")
+    if _safe_https_url(url):
+        return [url]
+    return []
+
+
+def zip_targets_for_package(package, resource_ids, requested_keys):
+    """Keys the worker may fetch for this dataset.
+
+    A requested key is kept only when it is identical to a target stored on a
+    resource of this package. Resource ids must belong to the package.
+    """
+    resources = package.get("resources") if isinstance(package, dict) else None
+    if not isinstance(resources, list):
+        resources = []
+    by_id = {}
+    for resource in resources:
+        if isinstance(resource, dict) and isinstance(resource.get("id"), str):
+            by_id[resource["id"]] = resource
+
+    if resource_ids:
+        selected = []
+        for resource_id in resource_ids:
+            resource = by_id.get(resource_id)
+            if resource is None:
+                raise p.toolkit.ValidationError(
+                    {"resource_ids": ["Resource is not part of this dataset"]}
+                )
+            selected.append(resource)
+    else:
+        selected = list(by_id.values())
+
+    allowed = []
+    allowed_set = set()
+    for resource in selected:
+        for target in targets_for_resource(resource, package):
+            if target not in allowed_set:
+                allowed.append(target)
+                allowed_set.add(target)
+
+    if requested_keys:
+        selected_keys = []
+        for key in requested_keys:
+            if key in allowed_set or any(
+                _gfw_url_matches_resource(key, resource) for resource in selected
+            ):
+                selected_keys.append(key)
+        if not selected_keys:
+            raise p.toolkit.ValidationError(
+                {"keys": ["No requested file belongs to this dataset"]}
+            )
+        return selected_keys
+    if not allowed:
+        raise p.toolkit.ValidationError(
+            {"message": "This dataset has no downloadable files"}
+        )
+    return allowed
+
+
+def _string_list(value, field):
+    if value is None:
+        return []
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item for item in value):
+        raise p.toolkit.ValidationError({field: ["Invalid value"]})
+    return value
 
 
 def zipped_download_request(context: Context, data_dict: dict[str, Any]):
@@ -166,20 +417,25 @@ def zipped_download_request(context: Context, data_dict: dict[str, Any]):
     deployment_name: str = config.get("ckanext.wri.datapusher_deployment_name")
 
     dataset_id = data_dict.get("dataset_id")
-    keys = data_dict.get("keys")
-    resource_ids = data_dict.get("resource_ids")
     email = data_dict.get("email")
+    requested_keys = _string_list(data_dict.get("keys"), "keys")
+    resource_ids = _string_list(data_dict.get("resource_ids"), "resource_ids")
 
-    if None in (dataset_id, email):
+    if not isinstance(dataset_id, str) or not dataset_id or not isinstance(email, str) or not email:
         raise p.toolkit.ValidationError({"message": "Missing parameters"})
-
-    if resource_ids:
-        resolved_keys = _resolve_keys_from_resource_ids(resource_ids, dataset_id, context)
-        if resolved_keys:
-            keys = (keys or []) + resolved_keys
-
-    if not keys:
+    if not requested_keys and not resource_ids:
         raise p.toolkit.ValidationError({"message": "Missing parameters: keys or resource_ids required"})
+
+    try:
+        p.toolkit.check_access("prefect_download_zipped", context, data_dict)
+        package = p.toolkit.get_action("package_show")(context, {"id": dataset_id})
+    except logic.NotFound:
+        return False
+
+    # Caller keys are ignored unless they exactly match a file stored on this
+    # dataset. The worker must not receive an arbitrary S3 key or URL.
+    dataset_id = package.get("id") or dataset_id
+    keys = zip_targets_for_package(package, resource_ids, requested_keys)
 
     filename = build_filename(dataset_id, keys)
     download_filename = build_download_filename(dataset_id, context)

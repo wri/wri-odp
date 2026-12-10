@@ -98,7 +98,7 @@ export function useDirectDownload() {
                         // attachment`; without it the browser would navigate to
                         // the object (leaving a blank tab) instead of saving it.
                         const signedUrl = await utils.uploads.getPresignedUrl.fetch({
-                            key: resource.key,
+                            resourceId: resource.id,
                             filename,
                         });
                         return { filename, url: signedUrl };

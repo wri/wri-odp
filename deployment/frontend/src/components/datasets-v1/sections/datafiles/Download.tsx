@@ -34,9 +34,9 @@ export function DownloadButton({
     const [open, setOpen] = useState(false);
     const { data: signedUrl, isLoading } = api.uploads.getPresignedUrl.useQuery(
         {
-            key: datafile.key!,
+            resourceId: datafile.id,
         },
-        { enabled: !!datafile.key }
+        { enabled: !!datafile.key && !!datafile.id }
     );
     const createDownloadEvent = api.downloadEvents.createEvents.useMutation({
         onSuccess: () => {

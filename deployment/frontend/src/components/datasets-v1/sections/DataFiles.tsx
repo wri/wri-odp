@@ -186,7 +186,6 @@ export function DataFiles({
   });
 
   const resourceIds = datafilesToDownload
-    .filter((r) => r.type !== 'data-api-dataset')
     .map((r) => r.id)
     .filter(Boolean);
 

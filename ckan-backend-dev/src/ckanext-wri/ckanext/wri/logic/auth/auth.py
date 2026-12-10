@@ -187,6 +187,42 @@ def pending_dataset_delete(context: Context, data_dict: DataDict) -> AuthResult:
 def package_collaborator_list(context: Context, data_dict: DataDict) -> AuthResult:
     return tk.check_access("package_show", context, data_dict)
 
+
+@tk.auth_allow_anonymous_access
+def dataset_release_notes(context: Context, data_dict: DataDict) -> AuthResult:
+    """Release notes use the same visibility rules as package_show."""
+    tk.check_access("package_show", context, data_dict)
+    return {"success": True}
+
+
+@tk.auth_allow_anonymous_access
+def prefect_download_from_store(context: Context, data_dict: DataDict) -> AuthResult:
+    """Datastore downloads use the same visibility rules as resource_show.
+
+    The worker executes the query with a sysadmin token, so an anonymous
+    caller may only download a resource they are allowed to view.
+    """
+    resource_id = data_dict.get("resource_id")
+    if not isinstance(resource_id, str) or not resource_id:
+        return {"success": False, "msg": tk._("Missing resource_id")}
+    tk.check_access("resource_show", context, {"id": resource_id})
+    return {"success": True}
+
+
+@tk.auth_allow_anonymous_access
+def prefect_download_zipped(context: Context, data_dict: DataDict) -> AuthResult:
+    """Zipped downloads use the same visibility rules as package_show.
+
+    The worker fetches each object with the service credentials, so an
+    anonymous caller may only archive a dataset they are allowed to view.
+    """
+    dataset_id = data_dict.get("dataset_id")
+    if not isinstance(dataset_id, str) or not dataset_id:
+        return {"success": False, "msg": tk._("Missing dataset_id")}
+    tk.check_access("package_show", context, {"id": dataset_id})
+    return {"success": True}
+
+
 def download_event_create(context: Context, data_dict: DataDict):
     """ Only sysadmins can create download events """
     return tk.check_access("vocabulary_create", context, data_dict)

@@ -9,6 +9,7 @@ from ckan.common import config
 from .datapusher_download_zip import  fetch_dataset_entity, get_admin_emails_for_dataset, ERROR_EMAIL_HTML_ADMIN
 
 import datetime
+import re
 import requests
 from urllib.parse import urljoin
 import json
@@ -16,21 +17,162 @@ import json
 import logging
 log = logging.getLogger(__name__)
 
+# Identifiers are interpolated into a statement the worker runs with a
+# sysadmin token. Only an unquoted identifier is accepted. Datastore tables
+# are the stored resource id. Carto tables are the Resource Watch tableName.
+_RESOURCE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_CARTO_ACCOUNT = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_CARTO_URL = re.compile(
+    r"^https://([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)\.carto\.com(?::\d+)?(?:/|$)",
+    re.IGNORECASE,
+)
+_DOWNLOAD_FORMATS = {"CSV", "XLSX", "XML", "TSV", "JSON", "GeoJSON", "SHP", "KML"}
+_DOWNLOAD_PROVIDERS = {"datastore", "rw"}
+_RW_DATASET_URL = "https://api.resourcewatch.org/v1/dataset/{}"
+
+
+def datastore_download_sql(table_name: str) -> str:
+    """SELECT of one table. The table name is trusted metadata, never caller SQL."""
+    if not isinstance(table_name, str) or not _RESOURCE_ID.fullmatch(table_name):
+        raise p.toolkit.ValidationError({"tableName": ["Invalid table name"]})
+    return 'SELECT * FROM "{}"'.format(table_name)
+
+
+def _metadata_value(record, key):
+    if not isinstance(record, dict):
+        return None
+    value = record.get(key)
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    extras = record.get("extras")
+    if isinstance(extras, dict):
+        value = extras.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    if isinstance(extras, list):
+        for extra in extras:
+            if (
+                isinstance(extra, dict)
+                and extra.get("key") == key
+                and isinstance(extra.get("value"), str)
+                and extra["value"].strip()
+            ):
+                return extra["value"].strip()
+    return None
+
+
+def _carto_account_from_url(url):
+    if not isinstance(url, str):
+        return None
+    match = _CARTO_URL.match(url.strip())
+    if not match:
+        return None
+    return match.group(1)
+
+
+def _require_table_name(table_name):
+    if not isinstance(table_name, str) or not _RESOURCE_ID.fullmatch(table_name):
+        raise p.toolkit.ValidationError({"tableName": ["Invalid table name"]})
+    return table_name
+
+
+def _require_carto_account(account):
+    if not isinstance(account, str) or not _CARTO_ACCOUNT.fullmatch(account):
+        raise p.toolkit.ValidationError({"connectorUrl": ["Carto account is missing"]})
+    return account
+
+
+def _local_rw_metadata(resource_dict, package_dict):
+    table_name = None
+    carto_account = None
+    for source in (resource_dict, package_dict):
+        if table_name is None:
+            table_name = _metadata_value(source, "tableName")
+        if carto_account is None:
+            carto_account = _carto_account_from_url(
+                _metadata_value(source, "connectorUrl")
+            )
+    return table_name, carto_account
+
+
+def _stored_rw_dataset_ids(resource_dict, package_dict):
+    # The package rw_id is the Resource Watch dataset. A resource rw_id is
+    # often the layer id, so the dataset id is tried first.
+    ids = []
+    for source in (package_dict, resource_dict):
+        rw_id = _metadata_value(source, "rw_id")
+        if rw_id and rw_id not in ids:
+            ids.append(rw_id)
+    return ids
+
+
+def _rw_remote_metadata(resource_dict, package_dict):
+    table_name = None
+    carto_account = None
+    for rw_id in _stored_rw_dataset_ids(resource_dict, package_dict):
+        if not _RESOURCE_ID.fullmatch(rw_id):
+            continue
+        try:
+            response = requests.get(
+                _RW_DATASET_URL.format(rw_id),
+                timeout=30,
+                allow_redirects=False,
+            )
+        except requests.RequestException:
+            log.warning("Resource Watch dataset lookup failed")
+            continue
+        if not response.ok:
+            continue
+        try:
+            payload = response.json()
+        except ValueError:
+            continue
+        attributes = {}
+        if isinstance(payload, dict):
+            data = payload.get("data")
+            if isinstance(data, dict) and isinstance(data.get("attributes"), dict):
+                attributes = data["attributes"]
+        if table_name is None:
+            table_name = _metadata_value(attributes, "tableName")
+        if carto_account is None:
+            carto_account = _carto_account_from_url(
+                _metadata_value(attributes, "connectorUrl")
+            )
+        if table_name and carto_account:
+            break
+    return table_name, carto_account
+
+
+def trusted_rw_download(resource_dict, package_dict):
+    """Table name and Carto account from the authorized resource, never the request."""
+    table_name, carto_account = _local_rw_metadata(resource_dict, package_dict)
+    if not table_name or not carto_account:
+        remote_table, remote_account = _rw_remote_metadata(resource_dict, package_dict)
+        table_name = table_name or remote_table
+        carto_account = carto_account or remote_account
+    return _require_table_name(table_name), _require_carto_account(carto_account)
+
+
 # TODO: rename this file
 def download_request(context: Context, data_dict: dict[str, Any]):
     log.info("Starting download task")
     format = data_dict.get("format")
     res_id = data_dict.get("resource_id")
     provider = data_dict.get("provider")
-    sql = data_dict.get("sql")
     email = data_dict.get("email")
-    rw_id = data_dict.get("rw_id")
-    carto_account = data_dict.get("carto_account")
+    rw_id = ""
 
-    if None in (format, res_id, provider, sql):
-        raise p.toolkit.ValidationError({"message": "Missing parameters"})
+    if (
+        not isinstance(format, str)
+        or not isinstance(res_id, str)
+        or not isinstance(provider, str)
+        or format not in _DOWNLOAD_FORMATS
+        or provider not in _DOWNLOAD_PROVIDERS
+    ):
+        raise p.toolkit.ValidationError({"message": "Invalid parameters"})
 
     try:
+        p.toolkit.check_access("prefect_download_from_store", context, data_dict)
         resource_dict = p.toolkit.get_action("resource_show")(
             context,
             {
@@ -39,6 +181,25 @@ def download_request(context: Context, data_dict: dict[str, Any]):
         )
     except logic.NotFound:
         return False
+
+    # Caller SQL is ignored. Datastore reads the stored resource id. Resource
+    # Watch reads the tableName stored for that resource, or the Resource Watch
+    # dataset identified by the stored rw_id.
+    res_id = resource_dict["id"]
+    table_name = res_id
+    carto_account = ""
+    if provider == "rw":
+        try:
+            package_dict = p.toolkit.get_action("package_show")(
+                context, {"id": resource_dict.get("package_id")}
+            )
+        except logic.NotFound:
+            return False
+        table_name, carto_account = trusted_rw_download(resource_dict, package_dict)
+        rw_id = _metadata_value(package_dict, "rw_id") or _metadata_value(
+            resource_dict, "rw_id"
+        ) or ""
+    sql = datastore_download_sql(table_name)
 
     res_last_modified = resource_dict.get("metadata_modified")
     filename = (res_id + "-" + res_last_modified + "." + format).lower()
@@ -182,6 +343,7 @@ def download_request(context: Context, data_dict: dict[str, Any]):
                         "task_id": task.get("id"),
                         "provider": provider,
                         "sql": sql,
+                        "table_name": table_name,
                         "rw_id": rw_id,
                         "carto_account": carto_account,
                         "filename": filename,

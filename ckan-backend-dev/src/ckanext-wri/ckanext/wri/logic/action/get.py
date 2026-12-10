@@ -812,10 +812,23 @@ def _process_lists(existing_list, pending_list, path):
 
 @logic.side_effect_free
 def dataset_release_notes(context: Context, data_dict: DataDict):
-    model = context["model"]
-    conn = model.Session.connection()
+    """Release-note history for a dataset the caller is allowed to view.
 
-    id = data_dict.get("id")
+    The request id is only used to look up the package. The query binds
+    that package's stored id and never interpolates the request value.
+    """
+    package_ref = data_dict.get("id")
+    if not isinstance(package_ref, str) or not package_ref:
+        raise ValidationError({"id": [_("Missing value")]})
+
+    _check_access("dataset_release_notes", context, data_dict)
+
+    model = context["model"]
+    # Sysadmins skip the auth function, so the package may not be cached yet.
+    package = context.get("package") or model.Package.get(package_ref)
+    if package is None:
+        raise NotFound(_("Dataset not found"))
+
     sql = text(
         """
                select
@@ -825,20 +838,21 @@ def dataset_release_notes(context: Context, data_dict: DataDict):
                from
                     activity
                where
-                    object_id='{}'
-                    and activity_type='changed package'
+                    object_id = :object_id
+                    and activity_type = 'changed package'
                     and ((data::json->>'package')::json->>'release_notes') != ''
                order by
                     1, 2 DESC
-               """.format(
-            id
-        )
+               """
     )
-    q = conn.execute(sql)
+    rows = model.Session.connection().execute(
+        sql, {"object_id": package.id}
+    ).mappings()
 
-    results = q.all()
-
-    return results
+    return [
+        {"release_notes": row["release_notes"], "date": row["date"]}
+        for row in rows
+    ]
 
 
 @logic.side_effect_free

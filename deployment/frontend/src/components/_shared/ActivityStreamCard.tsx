@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { DefaultTooltip } from '@/components/_shared/Tooltip';
 
 import {

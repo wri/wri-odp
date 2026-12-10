@@ -14,8 +14,6 @@ import * as SelectPrimitive from '@radix-ui/react-select';
 
 const Select = SelectPrimitive.Root;
 
-const SelectGroup = SelectPrimitive.Group;
-
 const SelectValue = SelectPrimitive.Value;
 
 const SelectTrigger = React.forwardRef<
@@ -151,6 +149,21 @@ const SelectSeparator = React.forwardRef<
 ));
 SelectSeparator.displayName = SelectPrimitive.Separator.displayName;
 
+function optionValueToString(
+    value: string | number | readonly string[] | undefined
+): string {
+    if (typeof value === 'string') {
+        return value;
+    }
+    if (typeof value === 'number') {
+        return String(value);
+    }
+    if (Array.isArray(value)) {
+        return value.join(',');
+    }
+    return '';
+}
+
 type CalendarProps = React.ComponentProps<typeof DayPicker>;
 
 function Calendar({
@@ -197,12 +210,7 @@ function Calendar({
                 ...classNames,
             }}
             components={{
-                Dropdown: ({
-                    value,
-                    onChange,
-                    children,
-                    ...props
-                }: DropdownProps) => {
+                Dropdown: ({ value, onChange, children }: DropdownProps) => {
                     const options = React.Children.toArray(
                         children
                     ) as React.ReactElement<
@@ -211,18 +219,16 @@ function Calendar({
                     const selected = options.find(
                         (child) => child.props.value === value
                     );
-                    const handleChange = (value: string) => {
+                    const handleChange = (nextValue: string) => {
                         const changeEvent = {
-                            target: { value },
+                            target: { value: nextValue },
                         } as React.ChangeEvent<HTMLSelectElement>;
                         onChange?.(changeEvent);
                     };
                     return (
                         <Select
                             value={value?.toString()}
-                            onValueChange={(value: any) => {
-                                handleChange(value);
-                            }}
+                            onValueChange={handleChange}
                         >
                             <SelectTrigger className="pr-1.5 focus:ring-0">
                                 <SelectValue>
@@ -231,26 +237,29 @@ function Calendar({
                             </SelectTrigger>
                             <SelectContent position="popper">
                                 <ScrollArea className="h-80">
-                                    {options.map((option, id: number) => (
-                                        <SelectItem
-                                            key={`${option.props.value}-${id}`}
-                                            value={
-                                                option.props.value?.toString() ??
-                                                ''
-                                            }
-                                        >
-                                            {option.props.children}
-                                        </SelectItem>
-                                    ))}
+                                    {options.map((option, id) => {
+                                        const optionValue =
+                                            optionValueToString(
+                                                option.props.value
+                                            );
+                                        return (
+                                            <SelectItem
+                                                key={`${optionValue}-${id}`}
+                                                value={optionValue}
+                                            >
+                                                {option.props.children}
+                                            </SelectItem>
+                                        );
+                                    })}
                                 </ScrollArea>
                             </SelectContent>
                         </Select>
                     );
                 },
-                IconLeft: ({ ...props }) => (
+                IconLeft: () => (
                     <ChevronLeftIcon className="h-5 w-5 text-white" />
                 ),
-                IconRight: ({ ...props }) => (
+                IconRight: () => (
                     <ChevronRightIcon className="h-5 w-5 text-white" />
                 ),
             }}
