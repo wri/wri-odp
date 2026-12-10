@@ -1,5 +1,4 @@
 import { useRouter } from 'next/router';
-import Link from 'next/link';
 import { Navbar, Search, Button } from '@worldresources/wri-design-systems';
 import { useState, type FormEvent } from 'react';
 import { useSession } from 'next-auth/react';
@@ -24,22 +23,20 @@ export default function Navigation() {
         setSearchValue('');
 
         if (!value) {
-            void router.push('/search');
+            window.location.assign('/search');
             return;
         }
 
-        void router.push({
-            pathname: '/search',
-            query: `search=${encodeURIComponent(
-                JSON.stringify([{ title: 'Search', key: 'search', label: value, value }])
-            )}`,
+        const query = new URLSearchParams({
+            search: JSON.stringify([{ title: 'Search', key: 'search', label: value, value }]),
         });
+        window.location.assign(`/search?${query.toString()}`);
     };
 
     return (
         <>
             <Navbar
-                linkRouter={Link}
+                linkRouter="a"
                 pathname={pathname}
                 onNavbarHeightChange={(height) => {
                     document.documentElement.style.setProperty(
@@ -48,7 +45,8 @@ export default function Navigation() {
                     );
                 }}
                 logo={
-                    <Link href="/">
+                    // eslint-disable-next-line @next/next/no-html-link-for-pages
+                    <a href="/">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
                             <Image
                                 src="/images/WRI_logo_4c_no_text.png"
@@ -69,7 +67,7 @@ export default function Navigation() {
                                 Data Explorer
                             </div>
                         </div>
-                    </Link>
+                    </a>
                 }
                 navigationSection={[
                     {

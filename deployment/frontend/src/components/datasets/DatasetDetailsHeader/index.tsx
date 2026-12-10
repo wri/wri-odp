@@ -5,7 +5,6 @@ import {
     getThemedSpacing,
 } from '@worldresources/wri-design-systems';
 import { ChevronLeftIcon, CopyIcon } from '@radix-ui/react-icons';
-import { useRouter } from 'next/router';
 import type { DatasetDetailsHeaderProps } from './types';
 import DatasetDetailsHeaderContent from './DatasetDetailsHeaderContent';
 import DatasetDetailsHeaderSticky from './DatasetDetailsHeaderSticky';
@@ -22,8 +21,6 @@ function DatasetDetailsHeader({
     hasMap = true,
     isSticky: controlledSticky,
 }: DatasetDetailsHeaderProps) {
-    const router = useRouter();
-
     const copyLink = `${process.env.NEXT_PUBLIC_NEXTAUTH_URL?.replace(/\/+$/, '') ?? ''}/datasets/${dataset?.name ?? datasetName}`;
     const openInItems = normalizeOpenInItems(dataset);
 
@@ -53,7 +50,7 @@ function DatasetDetailsHeader({
                         <Button
                             variant="borderless"
                             size="default"
-                            onClick={() => void router.push('/search')}
+                            onClick={() => window.location.assign('/search')}
                             leftIcon={<ChevronLeftIcon />}
                         >
                             <div
