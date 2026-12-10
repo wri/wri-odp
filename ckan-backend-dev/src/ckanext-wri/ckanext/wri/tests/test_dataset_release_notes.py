@@ -1,10 +1,13 @@
+import json
+import uuid
+
 import pytest
 import unittest.mock as mock
+from sqlalchemy import text
 
 import ckan.tests.factories as factories
 from ckan import model
 from ckan.logic import NotAuthorized, NotFound, ValidationError, get_action
-from ckanext.activity.model import Activity
 
 
 def _dataset(organization_id, **kwargs):
@@ -26,12 +29,26 @@ def _anon_context():
 
 
 def _add_release_note(dataset_id, user_id, notes):
-    Activity(
-        user_id=user_id,
-        object_id=dataset_id,
-        activity_type="changed package",
-        data={"package": {"release_notes": notes}},
-    ).save()
+    # The mapped Activity model includes permission_labels. The test database
+    # table does not, so insert the columns this action reads.
+    model.Session.execute(
+        text(
+            """
+            INSERT INTO activity
+                (id, timestamp, user_id, object_id, activity_type, data)
+            VALUES
+                (:id, CURRENT_TIMESTAMP, :user_id, :object_id,
+                 'changed package', :data)
+            """
+        ),
+        {
+            "id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "object_id": dataset_id,
+            "data": json.dumps({"package": {"release_notes": notes}}),
+        },
+    )
+    model.Session.commit()
 
 
 @pytest.mark.usefixtures("with_plugins", "clean_db")
