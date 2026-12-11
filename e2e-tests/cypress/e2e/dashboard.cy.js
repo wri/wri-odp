@@ -59,26 +59,26 @@ describe("Dashboard Test", () => {
             reciever.id,
             sender.id,
             dataset.id,
-            "new dataset"
+            "new dataset",
           );
           cy.addNotificationApi(
             reciever.id,
             sender.id,
             dataset.id,
-            "changed dataset"
+            "changed dataset",
           );
           cy.addNotificationApi(
             reciever.id,
             sender.id,
             dataset.id,
-            "deleted dataset"
+            "deleted dataset",
           );
         });
       });
     });
   });
 
-  beforeEach(function() {
+  beforeEach(function () {
     cy.login(ckanUserName, ckanUserPassword);
   });
 
@@ -220,7 +220,7 @@ describe("Dashboard Test", () => {
         force: true,
       });
       cy.get("#unreadn").should("not.exist");
-    }
+    },
   );
 
   it(
@@ -243,7 +243,7 @@ describe("Dashboard Test", () => {
       cy.contains("Successfully deleted the notification", {
         timeout: 15000,
       });
-    }
+    },
   );
 
   it("Should see pending approval tag", () => {
@@ -255,7 +255,7 @@ describe("Dashboard Test", () => {
   it("Should reject dataset from dataset page", () => {
     // Sysadmin + pending revision shows Approve/Reject without ?approval=true.
     // Bare ?approval=true no longer unlocks the bar (approval gating fix).
-    cy.visit("/datasets-v1/" + datasetName);
+    cy.visit("/datasets/" + datasetName);
     cy.contains("Reject request", { timeout: 20000 }).click();
     cy.get("input[id=title]").type("Test");
     cy.get(".tiptap.ProseMirror").type("Test");
@@ -269,15 +269,17 @@ describe("Dashboard Test", () => {
   it("Should have issues", () => {
     // Issue was created by the reject above; status is now "rejected" so the
     // Approve/Reject bar correctly no longer appears.
-    cy.visit("/datasets-v1/" + datasetName);
-    cy.contains("Issues", { timeout: 20000 }).click({ force: true });
-    cy.contains("Test", { timeout: 20000 }).should("be.visible");
+    cy.visit("/datasets/" + datasetName);
+    cy.contains("a", "Issues", { timeout: 20000 }).click();
+    cy.get("#issues").contains("Test", { timeout: 20000 }).should("be.visible");
   });
 
   it("Should view issues", () => {
-    cy.visit("/datasets-v1/" + datasetName);
-    cy.contains("Issues", { timeout: 20000 }).click({ force: true });
-    cy.contains("Test", { timeout: 20000 }).should("be.visible").click();
+    cy.visit("/datasets/" + datasetName + "?tab=issues");
+    cy.get("#issues", { timeout: 20000 })
+      .contains("Test")
+      .should("be.visible")
+      .click();
     cy.get(".tiptap.ProseMirror", { timeout: 15000 })
       .should("be.visible")
       .type("issue comment");
@@ -302,10 +304,9 @@ describe("Dashboard Test", () => {
       .clear()
       .type(datasetName + " EDITED");
     cy.get("button").contains("Update Dataset").click({ force: true });
-    cy.contains(
-      `Successfully edited the "${datasetName} EDITED" Dataset`,
-      { timeout: 30000 },
-    );
+    cy.contains(`Successfully edited the "${datasetName} EDITED" Dataset`, {
+      timeout: 30000,
+    });
   });
 
   it("Should not have non-relevant values in the diff dropdown", () => {

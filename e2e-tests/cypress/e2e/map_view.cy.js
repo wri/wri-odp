@@ -61,7 +61,7 @@ describe("Map view", () => {
       },
     },
     () => {
-      cy.visit(`/datasets-v1/${datasetName}`);
+      cy.visit(`/datasets/${datasetName}`);
 
       cy.get(".vizzuality__c-legend-map", { timeout: 60000 }).contains(
         "2015 Human Development Index",
@@ -79,7 +79,7 @@ describe("Map view", () => {
       },
     },
     () => {
-      cy.visit(`/datasets-v1/${datasetName}`);
+      cy.visit(`/datasets/${datasetName}`);
 
       cy.get(".vizzuality__c-legend-map .vizzuality__legend-info > div", {
         timeout: 60000,
@@ -96,7 +96,7 @@ describe("Map view", () => {
   //      },
   //    },
   //    () => {
-  //      cy.visit(`/datasets-v1/${datasetName}`);
+  //      cy.visit(`/datasets/${datasetName}`);
   //      cy.contains("Related Datasets").click({ force: true });
   //      cy.contains(datasetName2);
   //      cy.contains("Add to map").click();

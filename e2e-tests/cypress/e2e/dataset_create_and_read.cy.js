@@ -22,7 +22,7 @@ describe("Create dataset", () => {
     cy.createGroupAPI(topic);
   });
 
-  beforeEach(function() {
+  beforeEach(function () {
     cy.login(user, "test_user");
   });
 
@@ -77,7 +77,9 @@ describe("Create dataset", () => {
     cy.get("input[name=technical_notes]").type("https://google.com");
 
     cy.contains("Next: Data Files").click();
-    cy.contains("Add another Data File", { timeout: 15000 }).should("be.visible");
+    cy.contains("Add another Data File", { timeout: 15000 }).should(
+      "be.visible",
+    );
     cy.get(".datafile-accordion-trigger", { timeout: 15000 }).eq(0).click();
     cy.get("input[type=file]").selectFile("cypress/fixtures/logo.png", {
       force: true,
@@ -101,7 +103,7 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.get("h1").contains(dataset, { timeout: 15000 });
       cy.get("h2").contains(org);
       cy.contains("Data Files", { timeout: 20000 }).click();
@@ -123,7 +125,7 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.contains("API").click({ force: true });
       cy.contains("Datasets API");
     },
@@ -139,7 +141,7 @@ describe("Create dataset", () => {
     },
     () => {
       cy.addPackageCollaboratorApi(user_2, dataset, "editor");
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.contains("Collaborators", { timeout: 15000 }).click();
       cy.contains(user_2);
     },
@@ -192,7 +194,9 @@ describe("Create dataset", () => {
         "test-maintainer-3@example.com",
       );
 
-      cy.get("input[name=technical_notes]").clear().type("https://google.com.br");
+      cy.get("input[name=technical_notes]")
+        .clear()
+        .type("https://google.com.br");
 
       cy.contains("Data Files", { timeout: 20000 }).click();
       cy.wait(5000);
@@ -220,7 +224,7 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.get("h1").contains(dataset + " EDITED", { timeout: 30000 });
       cy.contains("Data Files", { timeout: 20000 }).click();
       cy.contains("jpg");
@@ -250,7 +254,9 @@ describe("Create dataset", () => {
       cy.wait(500);
       cy.get(".datafile-accordion-trigger").eq(2).click();
       cy.get("#tile-cache-link-button").click();
-      cy.get('input[name="resources.2.url"]').clear().type("https://google.com");
+      cy.get('input[name="resources.2.url"]')
+        .clear()
+        .type("https://google.com");
       cy.get('input[name="resources.2.title"]').clear().type("Tile cache");
       cy.contains("Select cache type").click();
       // NOTE: must target the dropdown option explicitly. A plain
@@ -272,7 +278,7 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.get("h1").contains(dataset + " EDITED", { timeout: 30000 });
       cy.contains("Data Files", { timeout: 20000 }).click();
       cy.contains("Tile cache").click();
@@ -318,7 +324,7 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.get("h1").contains(dataset + " EDITED", { timeout: 30000 });
       cy.contains("Data Files", { timeout: 20000 }).click();
       cy.contains("Gee asset").click();

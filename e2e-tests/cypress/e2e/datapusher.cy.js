@@ -81,9 +81,12 @@ describe("Datapusher", () => {
         });
       });
       // Prefect flow logs (current UI) — legacy badge text kept as fallback
-      cy.contains(/Finished in state Completed\(\)|COMPLETED|DATAPUSHER\+ JOB DONE!/, {
-        timeout: 120000,
-      });
+      cy.contains(
+        /Finished in state Completed\(\)|COMPLETED|DATAPUSHER\+ JOB DONE!/,
+        {
+          timeout: 120000,
+        },
+      );
     },
   );
 
@@ -121,13 +124,12 @@ describe("Datapusher", () => {
         });
       });
 
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.get("h1", { timeout: 30000 }).contains(dataset);
-      cy.contains("Data Files").click({ force: true });
-
-      cy.contains("Download Data").click();
-      cy.get("#download-subset-csv").click();
-      cy.contains("Submit", { timeout: 15000 });
+      cy.contains("button", "Download").click();
+      cy.contains("Download data").should("be.visible");
+      cy.contains("button", "Add").click();
+      cy.contains("button", "Remove").should("be.visible");
     },
   );
 
