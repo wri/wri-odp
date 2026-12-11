@@ -40,6 +40,7 @@ export function MethodologyForm({ formObj }: { formObj: UseFormReturn<DatasetFor
                             ? watch('visibility_type').value === 'public'
                             : false
                     }
+                    info="This field is required for Public datasets only. Link to published methodology in this section and not as an Additional Reading link."
                 >
                     <Input
                         {...register('technical_notes')}
