@@ -256,7 +256,10 @@ describe("Create dataset", () => {
       cy.contains("Test Maintainer 1").should("not.exist");
       cy.contains("test-maintainer-1@example.com").should("not.exist");
       cy.contains("button", /^Download$/).click();
-      cy.get('[role="dialog"]').contains("jpg image").should("be.visible");
+      cy.get('[role="dialog"]')
+        .contains("jpg image")
+        .scrollIntoView()
+        .should("be.visible");
     },
   );
 
@@ -314,7 +317,10 @@ describe("Create dataset", () => {
         .contains("button", /^Continue$/)
         .click();
       completeTerms();
-      cy.get('[role="dialog"]').contains("Tile cache").should("be.visible");
+      cy.get('[role="dialog"]')
+        .contains("Tile cache")
+        .scrollIntoView()
+        .should("be.visible");
       cy.get('[role="dialog"] input').should(
         "have.value",
         "https://google.com",
@@ -374,7 +380,10 @@ describe("Create dataset", () => {
         .contains("button", /^Continue$/)
         .click();
       completeTerms();
-      cy.get('[role="dialog"]').contains("Gee asset").should("be.visible");
+      cy.get('[role="dialog"]')
+        .contains("Gee asset")
+        .scrollIntoView()
+        .should("be.visible");
       cy.get('[role="dialog"] input').should("have.value", "gee asset id");
     },
   );
