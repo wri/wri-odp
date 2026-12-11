@@ -61,7 +61,9 @@ describe("Data File not downloadable", () => {
       cy.get('input[name="resources.1.url"]').type(
         "https://www.stats.govt.nz/assets/Uploads/Business-employment-data/Business-employment-data-December-2024-quarter/Download-data/business-employment-data-march-2024-quarter.zip ",
       );
-      cy.get('input[name="resources.1.title"]').type("Downloadable file");
+      cy.get('input[name="resources.1.title"]')
+        .clear()
+        .type("Downloadable file");
       cy.contains("Next: Map Visualizations").click();
       cy.contains("Next: Preview").click();
       cy.get('button[type="submit"]').click();
@@ -69,11 +71,30 @@ describe("Data File not downloadable", () => {
         timeout: 20000,
       });
 
-      cy.visit(`/datasets-v1/${datasetName}`);
-      cy.contains("Not downloadable file").click();
-      cy.contains("Access the Data");
-      cy.contains("Downloadable file").click();
-      cy.contains("Download");
+      cy.visit(`/datasets/${datasetName}`);
+      cy.contains("button", "Download", { timeout: 20000 }).click();
+      cy.contains("span", /^Not downloadable file$/)
+        .parent()
+        .parent()
+        .parent()
+        .parent()
+        .within(() => {
+          cy.contains("Hosted Externally");
+          cy.contains("This resource is not directly downloadable");
+          cy.contains("button", "Add");
+        });
+      cy.contains("span", /^Downloadable file$/)
+        .parent()
+        .parent()
+        .parent()
+        .parent()
+        .within(() => {
+          cy.contains("Hosted Externally").should("not.exist");
+          cy.contains("This resource is not directly downloadable").should(
+            "not.exist",
+          );
+          cy.contains("button", "Add");
+        });
     },
   );
 

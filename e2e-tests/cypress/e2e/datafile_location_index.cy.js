@@ -16,7 +16,7 @@ describe("Data File location", () => {
   });
 
   it(
-    "can be specified when creating a new data file and viewed on the dataset",
+    "can be specified when creating a new data file",
     {
       retries: {
         runMode: 2,
@@ -52,7 +52,9 @@ describe("Data File location", () => {
       );
 
       cy.contains("Next: Data Files").click();
-      cy.contains("Add another Data File", { timeout: 15000 }).should("be.visible");
+      cy.contains("Add another Data File", { timeout: 15000 }).should(
+        "be.visible",
+      );
       cy.get(".datafile-accordion-trigger", { timeout: 15000 }).eq(0).click();
       cy.get("input[type=file]").selectFile("cypress/fixtures/airtravel.csv", {
         force: true,
@@ -81,8 +83,15 @@ describe("Data File location", () => {
         timeout: 20000,
       });
 
-      cy.visit(`/datasets-v1/${datasetName}`);
-      cy.contains(/Brazil/i, { timeout: 20000 });
+      cy.datasetMetadata(datasetName).then((dataset) => {
+        expect(
+          dataset.resources.some((resource) =>
+            /Brazil/i.test(resource.spatial_address || ""),
+          ),
+        ).to.eq(true);
+      });
+      cy.visit(`/datasets/${datasetName}`);
+      cy.contains("h1", datasetName, { timeout: 20000 });
     },
   );
 

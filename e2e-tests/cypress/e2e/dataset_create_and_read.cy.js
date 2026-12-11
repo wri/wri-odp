@@ -13,6 +13,22 @@ const user_email = `${uuid()}@gmail.com`;
 const user_2 = `${uuid()}-test-user`;
 const user_email_2 = `${uuid()}@gmail.com`;
 
+function completeTerms() {
+  cy.get(
+    '[role="combobox"][aria-label="What country are you based in?"]',
+  ).click();
+  cy.contains('[role="option"]', /^Mexico$/).click();
+  cy.get(
+    '[role="combobox"][aria-label="What is your professional affiliation?"]',
+  ).click();
+  cy.contains('[role="option"]', /^Government$/).click();
+  cy.get("textarea").type("Testing");
+  cy.contains("I agree to the dataset's").click();
+  cy.get('[role="dialog"]')
+    .contains("button", /^Continue$/)
+    .click();
+}
+
 describe("Create dataset", () => {
   before(() => {
     cy.createUserApi(user, user_email, "test_user");
@@ -22,7 +38,7 @@ describe("Create dataset", () => {
     cy.createGroupAPI(topic);
   });
 
-  beforeEach(function() {
+  beforeEach(function () {
     cy.login(user, "test_user");
   });
 
@@ -77,7 +93,9 @@ describe("Create dataset", () => {
     cy.get("input[name=technical_notes]").type("https://google.com");
 
     cy.contains("Next: Data Files").click();
-    cy.contains("Add another Data File", { timeout: 15000 }).should("be.visible");
+    cy.contains("Add another Data File", { timeout: 15000 }).should(
+      "be.visible",
+    );
     cy.get(".datafile-accordion-trigger", { timeout: 15000 }).eq(0).click();
     cy.get("input[type=file]").selectFile("cypress/fixtures/logo.png", {
       force: true,
@@ -101,16 +119,18 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.get("h1").contains(dataset, { timeout: 15000 });
-      cy.get("h2").contains(org);
-      cy.contains("Data Files", { timeout: 20000 }).click();
-      cy.contains("PNG");
-      cy.contains("Contact").click();
+      cy.contains("a", org).should("be.visible");
       cy.contains("Test Maintainer 1");
       cy.contains("test-maintainer-1@example.com");
       cy.contains("Test Maintainer 2");
       cy.contains("test-maintainer-2@example.com");
+      cy.contains("button", /^Download$/).click();
+      cy.get('[role="dialog"]').within(() => {
+        cy.contains("Logo").should("be.visible");
+        cy.contains("PNG").should("be.visible");
+      });
     },
   );
 
@@ -123,9 +143,14 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets-v1/" + dataset);
-      cy.contains("API").click({ force: true });
-      cy.contains("Datasets API");
+      cy.visit("/datasets/" + dataset);
+      cy.contains("button", /^Access API$/).click();
+      completeTerms();
+      cy.get('[role="dialog"]').within(() => {
+        cy.contains("Dataset metadata").should("be.visible");
+        cy.contains("button", "Show endpoint").first().click();
+        cy.contains(`package_show?id=${dataset}`).should("be.visible");
+      });
     },
   );
 
@@ -139,9 +164,9 @@ describe("Create dataset", () => {
     },
     () => {
       cy.addPackageCollaboratorApi(user_2, dataset, "editor");
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/dashboard/datasets/" + dataset + "/edit");
       cy.contains("Collaborators", { timeout: 15000 }).click();
-      cy.contains(user_2);
+      cy.get('[id="collaborators.0.user"]').should("have.value", user_2);
     },
   );
 
@@ -192,7 +217,9 @@ describe("Create dataset", () => {
         "test-maintainer-3@example.com",
       );
 
-      cy.get("input[name=technical_notes]").clear().type("https://google.com.br");
+      cy.get("input[name=technical_notes]")
+        .clear()
+        .type("https://google.com.br");
 
       cy.contains("Data Files", { timeout: 20000 }).click();
       cy.wait(5000);
@@ -220,17 +247,19 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.get("h1").contains(dataset + " EDITED", { timeout: 30000 });
-      cy.contains("Data Files", { timeout: 20000 }).click();
-      cy.contains("jpg");
-      cy.contains("Contact").click();
       cy.contains("Test Maintainer 2");
       cy.contains("test-maintainer-2@example.com");
       cy.contains("Test Maintainer 3");
       cy.contains("test-maintainer-3@example.com");
       cy.contains("Test Maintainer 1").should("not.exist");
       cy.contains("test-maintainer-1@example.com").should("not.exist");
+      cy.contains("button", /^Download$/).click();
+      cy.get('[role="dialog"]')
+        .contains("jpg image")
+        .scrollIntoView()
+        .should("be.visible");
     },
   );
 
@@ -250,7 +279,9 @@ describe("Create dataset", () => {
       cy.wait(500);
       cy.get(".datafile-accordion-trigger").eq(2).click();
       cy.get("#tile-cache-link-button").click();
-      cy.get('input[name="resources.2.url"]').clear().type("https://google.com");
+      cy.get('input[name="resources.2.url"]')
+        .clear()
+        .type("https://google.com");
       cy.get('input[name="resources.2.title"]').clear().type("Tile cache");
       cy.contains("Select cache type").click();
       // NOTE: must target the dropdown option explicitly. A plain
@@ -272,11 +303,28 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.get("h1").contains(dataset + " EDITED", { timeout: 30000 });
-      cy.contains("Data Files", { timeout: 20000 }).click();
-      cy.contains("Tile cache").click();
-      cy.contains("https://google.com");
+      cy.contains("button", /^Download$/).click();
+      cy.contains("span", /^Tile cache$/)
+        .parent()
+        .parent()
+        .parent()
+        .parent()
+        .contains("button", /^Add$/)
+        .click();
+      cy.get('[role="dialog"]')
+        .contains("button", /^Continue$/)
+        .click();
+      completeTerms();
+      cy.get('[role="dialog"]')
+        .contains("Tile cache")
+        .scrollIntoView()
+        .should("be.visible");
+      cy.get('[role="dialog"] input').should(
+        "have.value",
+        "https://google.com",
+      );
     },
   );
 
@@ -318,11 +366,25 @@ describe("Create dataset", () => {
       },
     },
     () => {
-      cy.visit("/datasets-v1/" + dataset);
+      cy.visit("/datasets/" + dataset);
       cy.get("h1").contains(dataset + " EDITED", { timeout: 30000 });
-      cy.contains("Data Files", { timeout: 20000 }).click();
-      cy.contains("Gee asset").click();
-      cy.contains("gee asset id");
+      cy.contains("button", /^Download$/).click();
+      cy.contains("span", /^Gee asset$/)
+        .parent()
+        .parent()
+        .parent()
+        .parent()
+        .contains("button", /^Add$/)
+        .click();
+      cy.get('[role="dialog"]')
+        .contains("button", /^Continue$/)
+        .click();
+      completeTerms();
+      cy.get('[role="dialog"]')
+        .contains("Gee asset")
+        .scrollIntoView()
+        .should("be.visible");
+      cy.get('[role="dialog"] input').should("have.value", "gee asset id");
     },
   );
 

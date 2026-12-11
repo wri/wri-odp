@@ -1,7 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getThemedFontSize, getThemedSpacing } from '@worldresources/wri-design-systems';
+import { Index } from 'flexsearch';
+import { useSession } from 'next-auth/react';
+import { useRouter } from 'next/router';
 import DatasetTable from './DatasetTable';
 import CautionInlineMessage from './CautionInlineMessage';
 import { type WriDataset } from '@/schema/ckan.schema';
@@ -26,10 +29,15 @@ import RelatedDatasetsSection, { hasDatasetKeywords } from './sections/RelatedDa
 import { hasValue, stripCmsTypography } from './utils/text';
 import { getDatasetLicense } from '@/utils/datasetLicenses';
 import ExclamationTriangleIcon from '@heroicons/react/24/solid/ExclamationTriangleIcon';
+import Issues from '@/components/datasets-v1/sections/Issues';
+import { api } from '@/utils/api';
 
 type Props = {
     dataset: WriDataset;
     diffFields?: string[];
+    pendingExist: boolean;
+    isCurrentVersion: boolean;
+    generalAuthorized: boolean;
 };
 
 const HIGHLIGHT = 'bg-yellow-200 outline outline-4 -outline-offset-4 outline-yellow-300';
@@ -62,7 +70,41 @@ export const proseClassName =
     'prose max-w-none prose-a:text-wri-green prose-pre:bg-pre-code prose-pre:text-black prose-pre:text-base';
 export const cmsContentClassName = proseClassName;
 
-export default function DatasetV2Content({ dataset, diffFields = [] }: Props) {
+export default function DatasetV2Content({
+    dataset,
+    diffFields = [],
+    pendingExist,
+    isCurrentVersion,
+    generalAuthorized,
+}: Props) {
+    const { data: session } = useSession();
+    const router = useRouter();
+    const showPendingIssues = !!session?.user.apikey && pendingExist && !isCurrentVersion;
+    const issues = api.dataset.getDatasetIssues.useQuery(
+        { id: dataset.name },
+        { enabled: showPendingIssues, retry: false }
+    );
+    const issueIndex = useMemo(() => {
+        const index = new Index({ tokenize: 'full' });
+        issues.data?.forEach((issue) => {
+            index.add(
+                issue.id,
+                `${issue.description} ${issue.title} ${issue.comments.map((comment) => comment.comment).join(' ')}`
+            );
+        });
+        return index;
+    }, [issues.data]);
+    const hasIssues = showPendingIssues && !!issues.data?.length;
+    const scrolledIssuesDataset = useRef<string | null>(null);
+    useEffect(() => {
+        if (router.query.tab !== 'issues') {
+            scrolledIssuesDataset.current = null;
+        } else if (hasIssues && scrolledIssuesDataset.current !== dataset.name) {
+            document.getElementById('issues')?.scrollIntoView();
+            scrolledIssuesDataset.current = dataset.name;
+        }
+    }, [router.query.tab, hasIssues, dataset.name]);
+
     const headerRef = useRef<HTMLDivElement>(null);
     const columnRef = useRef<HTMLElement>(null);
     const [columnBox, setColumnBox] = useState({ left: 0, width: 0 });
@@ -251,6 +293,7 @@ export default function DatasetV2Content({ dataset, diffFields = [] }: Props) {
             label: 'Key details',
             value: 'key-details',
         },
+        ...(hasIssues ? [{ label: 'Issues', value: 'issues' }] : []),
         ...(hasDescription
             ? [
                   {
@@ -377,6 +420,14 @@ export default function DatasetV2Content({ dataset, diffFields = [] }: Props) {
                                 : undefined
                         }
                     >
+                        {hasIssues && (
+                            <a href="#issues" className="text-wri-green underline">
+                                Issues ({issues.data?.length})
+                            </a>
+                        )}
+                        {showPendingIssues && issues.isError && (
+                            <p role="alert">Could not load issues: {issues.error.message}</p>
+                        )}
                         <section
                             id="key-details"
                             className={hl(
@@ -423,6 +474,31 @@ export default function DatasetV2Content({ dataset, diffFields = [] }: Props) {
                                     paddingTop: getThemedSpacing(1200),
                                 }}
                             >
+                                {hasIssues && issues.data && (
+                                    <div>
+                                        <h2
+                                            style={{
+                                                fontSize: getThemedFontSize(700),
+                                                fontWeight: 700,
+                                                paddingBottom: getThemedSpacing(300),
+                                            }}
+                                        >
+                                            Issues
+                                        </h2>
+                                        <Issues
+                                            issues={issues.data}
+                                            index={issueIndex}
+                                            datasetName={dataset.name}
+                                            owner_org={dataset.owner_org ?? null}
+                                            creator_id={dataset.creator_user_id ?? null}
+                                            authorized={
+                                                generalAuthorized ||
+                                                (!!session?.user.id &&
+                                                    session.user.id === dataset.creator_user_id)
+                                            }
+                                        />
+                                    </div>
+                                )}
                                 {hasDescription && (
                                     <section id="description" className={hl('notes')}>
                                         <h2
