@@ -127,9 +127,11 @@ describe("Datapusher", () => {
       cy.visit("/datasets/" + dataset);
       cy.get("h1", { timeout: 30000 }).contains(dataset);
       cy.contains("button", "Download").click();
-      cy.contains("Download data").should("be.visible");
-      cy.contains("button", "Add").click();
-      cy.contains("button", "Remove").should("be.visible");
+      cy.get('[role="dialog"]').within(() => {
+        cy.contains("Download data").should("be.visible");
+        cy.contains("button", /^Add$/).click();
+        cy.contains("button", /^Remove$/).should("be.visible");
+      });
     },
   );
 

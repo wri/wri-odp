@@ -63,10 +63,9 @@ describe("Map view", () => {
     () => {
       cy.visit(`/datasets/${datasetName}`);
 
-      cy.get(".vizzuality__c-legend-map", { timeout: 60000 }).contains(
-        "2015 Human Development Index",
-        { timeout: 60000 },
-      );
+      cy.get("#map", { timeout: 60000 })
+        .contains("2015 Human Development Index", { timeout: 60000 })
+        .should("be.visible");
     },
   );
 
@@ -81,9 +80,13 @@ describe("Map view", () => {
     () => {
       cy.visit(`/datasets/${datasetName}`);
 
-      cy.get(".vizzuality__c-legend-map .vizzuality__legend-info > div", {
-        timeout: 60000,
-      }).should("have.length", 2);
+      cy.get("#map", { timeout: 60000 }).within(() => {
+        cy.contains("2015 Human Development Index", { timeout: 60000 }).should(
+          "be.visible",
+        );
+        cy.contains(/^<0\.9$/).should("be.visible");
+        cy.contains(/^<0\.7$/).should("be.visible");
+      });
     },
   );
 
