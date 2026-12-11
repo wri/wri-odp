@@ -97,7 +97,10 @@ export function OverviewForm({
                         <ErrorDisplay name="short_description" errors={errors} />
                     </InputGroup>
 
-                    <InputGroup label="DOI">
+                    <InputGroup
+                        label="DOI"
+                        info="DOIs are highly encouraged. If this field is left blank, it will appear to users as “Unavailable”."
+                    >
                         <Input
                             {...register('doi')}
                             placeholder="ex. 10.1038/s41586-020-2649-2"
@@ -108,7 +111,10 @@ export function OverviewForm({
                 </div>
 
                 <div className="flex flex-col justify-start gap-y-4">
-                    <InputGroup label="Application links">
+                    <InputGroup
+                        label="Application links"
+                        info="Provide a link to a tool location outside of the Data Explorer. This will appear to users as an “Open In” CTA and will open a link in a new tab."
+                    >
                         <div className="flex w-full flex-col gap-y-3">
                             {fields.map((field, index) => (
                                 <div
