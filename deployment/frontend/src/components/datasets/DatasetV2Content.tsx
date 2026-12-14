@@ -225,7 +225,7 @@ export default function DatasetV2Content({ dataset, diffFields = [] }: Props) {
     const releaseNotesHtml = dataset.release_notes ?? '';
     const useCasesHtml = dataset.usecases ?? '';
     const descriptionContentHtml = sanitizeRichText(stripCmsTypography(descriptionHtml));
-    const methodologyContentHtml = stripCmsTypography(methodologyHtml);
+    const methodologyContentHtml = sanitizeRichText(stripCmsTypography(methodologyHtml));
     const citationContentHtml = stripCmsTypography(citationHtml);
     const useCasesContentHtml = stripCmsTypography(useCasesHtml);
     const releaseNotesContentHtml = stripCmsTypography(releaseNotesHtml);
@@ -242,7 +242,9 @@ export default function DatasetV2Content({ dataset, diffFields = [] }: Props) {
     const hasAdditionalReadingSection = hasAdditionalReading(dataset);
     const hasCitation = hasValue(citationHtml);
     const hasMethodology =
-        hasValue(methodologyHtml) || hasValue(useCasesHtml) || hasValue(dataset.technical_notes);
+        hasValue(methodologyContentHtml) ||
+        hasValue(useCasesHtml) ||
+        hasValue(dataset.technical_notes);
     const hasRelatedDatasets = hasDatasetKeywords(dataset) || hasValue(relatedDatasets);
     const hasReleaseNotes = hasValue(releaseNotesHtml);
     const hasAdditionalMetadataSection = hasAdditionalMetadata(dataset);

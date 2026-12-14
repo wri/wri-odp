@@ -184,7 +184,7 @@ function LearnMoreModal({
                             <div
                                 className="prose max-w-none prose-a:text-wri-green font-['Acumin Pro SemiCondensed'] text-justify text-sm font-normal text-black"
                                 dangerouslySetInnerHTML={{
-                                    __html: dataset?.methodology ?? '',
+                                    __html: sanitizeRichText(dataset?.methodology),
                                 }}
                             ></div>
                         </Tab.Panel>
