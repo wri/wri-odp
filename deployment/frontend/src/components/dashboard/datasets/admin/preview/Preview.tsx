@@ -224,7 +224,7 @@ export function Preview({ formObj }: { formObj: UseFormReturn<DatasetFormType> }
                                     <FullDescription label="Dataset API">
                                         <div
                                             dangerouslySetInnerHTML={{
-                                                __html: watch('usecases') ?? '_',
+                                                __html: sanitizeRichText(watch('usecases') ?? '_'),
                                             }}
                                         ></div>
                                     </FullDescription>

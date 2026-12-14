@@ -22,6 +22,7 @@ export default function MethodologySection({
     cmsContentClassName,
 }: Props) {
     const safeMethodologyHtml = sanitizeRichText(methodologyHtml);
+    const safeUseCasesHtml = sanitizeRichText(useCasesHtml);
 
     return (
         <section
@@ -64,7 +65,7 @@ export default function MethodologySection({
                     ></div>
                 )}
 
-                {hasValue(useCasesHtml) && (
+                {hasValue(safeUseCasesHtml) && (
                     <>
                         <h3 className="font-semibold">Use cases</h3>
                         <div
@@ -75,7 +76,7 @@ export default function MethodologySection({
                                 lineHeight: getThemedLineHeight(600),
                             }}
                             dangerouslySetInnerHTML={{
-                                __html: useCasesHtml,
+                                __html: safeUseCasesHtml,
                             }}
                         ></div>
                     </>
