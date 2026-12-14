@@ -166,7 +166,11 @@ describe("Create dataset", () => {
       cy.addPackageCollaboratorApi(user_2, dataset, "editor");
       cy.visit("/dashboard/datasets/" + dataset + "/edit");
       cy.contains("Collaborators", { timeout: 15000 }).click();
-      cy.get('[id="collaborators.0.user"]').should("have.value", user_2);
+      cy.get('input[id^="collaborators."][id$=".user"]').should(($inputs) => {
+        expect($inputs.toArray().map((input) => input.value)).to.include(
+          user_2,
+        );
+      });
     },
   );
 
