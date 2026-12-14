@@ -1,8 +1,10 @@
+import type { ReactNode } from 'react';
+
 export default function Container({
     children,
     className,
 }: {
-    children?: JSX.Element | JSX.Element[];
+    children?: ReactNode;
     className?: string;
 }) {
     return (
