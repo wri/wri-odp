@@ -210,7 +210,7 @@ export function Preview({ formObj }: { formObj: UseFormReturn<DatasetFormType> }
                                     <FullDescription label="Cautions">
                                         <div
                                             dangerouslySetInnerHTML={{
-                                                __html: watch('cautions') ?? '_',
+                                                __html: sanitizeRichText(watch('cautions') ?? '_'),
                                             }}
                                         ></div>
                                     </FullDescription>
