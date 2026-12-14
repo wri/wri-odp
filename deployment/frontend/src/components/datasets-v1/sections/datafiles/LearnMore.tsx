@@ -16,6 +16,7 @@ import { DatasetTabs } from '../../DatasetTabs';
 import { type WriDataset } from '@/schema/ckan.schema';
 import { type Resource } from '@/interfaces/dataset.interface';
 import classNames from '@/utils/classnames';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import { getFormatColor } from '@/utils/formatColors';
 
 export function LearnMoreButton({
@@ -160,7 +161,7 @@ function LearnMoreModal({
                             <div
                                 className="prose max-w-none prose-a:text-wri-green font-['Acumin Pro SemiCondensed'] text-justify text-sm font-normal text-black"
                                 dangerouslySetInnerHTML={{
-                                    __html: dataset?.notes ?? '',
+                                    __html: sanitizeRichText(dataset?.notes),
                                 }}
                             ></div>
                             <div className="flex flex-col gap-y-2 py-2">

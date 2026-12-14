@@ -10,6 +10,7 @@ import DatasetV2Map from './DatasetMap';
 import DatasetDetailsHeader from './DatasetDetailsHeader';
 import { constrainedHeaderContainerClassName } from './DatasetDetailsHeader/DatasetDetailsHeaderContent';
 import { stripHtmlToText } from '@/utils/datasetJsonLd';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import CitationSection from './sections/CitationSection';
 import MethodologySection from './sections/MethodologySection';
 import ContactDetailsSection, {
@@ -223,7 +224,7 @@ export default function DatasetV2Content({ dataset, diffFields = [] }: Props) {
     const citationHtml = dataset.citation ?? '';
     const releaseNotesHtml = dataset.release_notes ?? '';
     const useCasesHtml = dataset.usecases ?? '';
-    const descriptionContentHtml = stripCmsTypography(descriptionHtml);
+    const descriptionContentHtml = sanitizeRichText(stripCmsTypography(descriptionHtml));
     const methodologyContentHtml = stripCmsTypography(methodologyHtml);
     const citationContentHtml = stripCmsTypography(citationHtml);
     const useCasesContentHtml = stripCmsTypography(useCasesHtml);
@@ -237,7 +238,7 @@ export default function DatasetV2Content({ dataset, diffFields = [] }: Props) {
         'related-datasets',
     ]);
     const hasContactDetailsSection = hasContactDetailsFromSection(dataset);
-    const hasDescription = hasValue(descriptionHtml);
+    const hasDescription = hasValue(descriptionContentHtml);
     const hasAdditionalReadingSection = hasAdditionalReading(dataset);
     const hasCitation = hasValue(citationHtml);
     const hasMethodology =

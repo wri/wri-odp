@@ -1,4 +1,5 @@
 import classNames from '@/utils/classnames';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import { Disclosure, Transition } from '@headlessui/react';
 import { PaperClipIcon } from '@heroicons/react/20/solid';
 import {
@@ -134,7 +135,7 @@ export function Preview({ formObj }: { formObj: UseFormReturn<DatasetFormType> }
                                 <FullDescription label="Description">
                                     <div
                                         dangerouslySetInnerHTML={{
-                                            __html: watch('notes') ?? '_',
+                                            __html: sanitizeRichText(watch('notes') ?? '_'),
                                         }}
                                     ></div>
                                 </FullDescription>
