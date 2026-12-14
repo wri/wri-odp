@@ -20,6 +20,7 @@ import {
     DownloadPopup,
 } from '@/components/_shared/DownloadPopup';
 import { type WriDataset } from '@/schema/ckan.schema';
+import { toDataApiDownloadProxyUrl } from '@/components/datasets/DatasetDetailsHeader/download-utils';
 
 export function DownloadButton({
     datafile,
@@ -57,37 +58,7 @@ export function DownloadButton({
     let originalResourceDownloadUrl: string;
 
     if (mode == 'RES_URL' && datafile.url) {
-        originalResourceDownloadUrl = datafile.url;
-        // GFW data-api downloads require an api key. Route through our
-        // server-side proxy (/api/data-api-download) so the key stays on the
-        // server and is read from process.env at runtime instead of being
-        // baked into the client bundle via NEXT_PUBLIC_*.
-        if (originalResourceDownloadUrl.includes('data-api')) {
-            try {
-                const u = new URL(originalResourceDownloadUrl);
-                const m = /^\/dataset\/([^/]+)\/([^/]+)\/download\/([^/]+)\/?$/.exec(
-                    u.pathname
-                );
-                const grid = u.searchParams.get('grid');
-                const tileId = u.searchParams.get('tile_id');
-                const pixelMeaning = u.searchParams.get('pixel_meaning');
-                if (m && grid && tileId && pixelMeaning) {
-                    const [, datasetParam, version, format] = m;
-                    const params = new URLSearchParams({
-                        dataset: datasetParam!,
-                        version: version!,
-                        format: format!,
-                        grid,
-                        tile_id: tileId,
-                        pixel_meaning: pixelMeaning,
-                    });
-                    originalResourceDownloadUrl = `/api/data-api-download?${params.toString()}`;
-                }
-            } catch {
-                // Leave the URL untouched if it can't be parsed — the user
-                // will hit GFW directly without a key and see a clear 401.
-            }
-        }
+        originalResourceDownloadUrl = toDataApiDownloadProxyUrl(datafile.url);
     } else if (mode == 'SIGNED_URL' && signedUrl && !isLoading) {
         originalResourceDownloadUrl = signedUrl;
     }
