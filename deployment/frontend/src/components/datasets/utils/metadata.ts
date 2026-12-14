@@ -186,7 +186,7 @@ export function getAdditionalMetadataItems(dataset: WriDataset): MetadataItem[] 
         { label: 'Provider', value: dataset.provider },
         { label: 'Connector type', value: dataset.connectorType },
         { label: 'Table name', value: dataset.tableName },
-    ].filter((item): item is MetadataItem => hasValue(item.value));
+    ].filter((item): item is typeof item & MetadataItem => hasValue(item.value));
 }
 
 export function getMetadataRows(dataset: WriDataset): MetadataRowData[] {
