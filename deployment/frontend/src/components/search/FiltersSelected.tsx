@@ -19,7 +19,10 @@ export default function FiltersSelected({
                 {filters
                     .filter((f) => f.value !== '')
                     .map((f) => (
-                        <div className="flex h-8 w-fit items-center gap-x-2 rounded-sm bg-neutral-100 hover:bg-neutral-200 transition px-3 py-1 shadow">
+                        <div
+                            key={f.key + f.value}
+                            className="flex h-8 w-fit items-center gap-x-2 rounded-sm bg-neutral-100 hover:bg-neutral-200 transition px-3 py-1 shadow"
+                        >
                             <div className="font-['Acumin Pro SemiCondensed'] text-xs font-semibold leading-none text-black">
                                 {f.title}: {f.label}
                             </div>
@@ -29,9 +32,7 @@ export default function FiltersSelected({
                                         const newFilters = [...prev];
                                         newFilters.splice(
                                             newFilters.findIndex(
-                                                (of) =>
-                                                    f.key == of.key &&
-                                                    of.value == f.value
+                                                (of) => f.key == of.key && of.value == f.value
                                             ),
                                             1
                                         );
@@ -47,11 +48,9 @@ export default function FiltersSelected({
                                             return newFacetSelectedCount;
                                         });
 
-                                    if (setValue)
+                                    if (setValue && f.key === 'tags')
                                         setValue((prev) => {
-                                            return prev.filter(
-                                                (value) => value !== f.label
-                                            );
+                                            return prev.filter((value) => value !== f.label);
                                         });
                                 }}
                             >
@@ -64,6 +63,8 @@ export default function FiltersSelected({
                 <button
                     onClick={() => {
                         setFilters([]);
+                        setValue?.([]);
+                        setFacetSelectedCount?.({});
                     }}
                     className="font-['Acumin Pro SemiCondensed'] text-sm font-normal text-black underline"
                 >
