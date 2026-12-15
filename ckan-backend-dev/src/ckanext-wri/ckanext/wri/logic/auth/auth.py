@@ -183,7 +183,10 @@ def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
     package_id = data_dict.get("package_id")
     if not isinstance(package_id, str) or not package_id:
         return {"success": False, "msg": tk._("package_id is required")}
-    return tk.check_access("package_update", context, {"id": package_id})
+    # check_access returns True. Auth functions must return a success dict,
+    # otherwise a non-sysadmin editor fails with TypeError before the write.
+    tk.check_access("package_update", context, {"id": package_id})
+    return {"success": True}
 
 def pending_dataset_delete(context: Context, data_dict: DataDict) -> AuthResult:
     return tk.check_access("package_delete", context, data_dict)

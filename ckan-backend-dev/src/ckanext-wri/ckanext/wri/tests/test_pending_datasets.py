@@ -202,6 +202,45 @@ def test_pending_dataset_update_rejects_callers_who_cannot_update_the_package():
     assert "invented_field" not in stored["package_data"]
 
 
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_allows_an_org_editor():
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": editor["name"],
+    }
+    get_action("pending_dataset_create")(
+        context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+
+    updated = dict(dataset)
+    updated["title"] = "Editor title"
+    result = get_action("pending_dataset_update")(
+        context,
+        {"package_id": dataset["id"], "package_data": updated},
+    )
+
+    assert result["package_data"]["title"] == "Editor title"
+
+
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures(
     "with_plugins", "test_request_context"
