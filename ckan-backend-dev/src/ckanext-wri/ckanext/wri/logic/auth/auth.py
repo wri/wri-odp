@@ -177,14 +177,6 @@ def pending_dataset_show(context: Context, data_dict: DataDict) -> AuthResult:
         }
 
 
-def _stored_visibility_type(package) -> str:
-    extras = getattr(package, "extras", None)
-    if extras is None or not hasattr(extras, "get"):
-        return ""
-    visibility = extras.get("visibility_type") or ""
-    return visibility if isinstance(visibility, str) else ""
-
-
 def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
     # Authorize the dataset being written, not a caller-supplied id. package_update
     # reads id, and package_data can contain any other package id.
@@ -196,18 +188,9 @@ def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
     if package is None:
         return {"success": False, "msg": tk._("Dataset not found")}
 
-    # Missing visibility is treated as public, which blocks dataset collaborators
-    # who can edit a draft or private dataset. Use the stored value, not the
-    # caller's package_data.
-    auth_dict: DataDict = {"id": package.id}
-    visibility_type = _stored_visibility_type(package)
-    if visibility_type:
-        auth_dict["visibility_type"] = visibility_type
-
-    # check_access returns True. Auth functions must return a success dict,
-    # otherwise a non-sysadmin editor fails with TypeError before the write.
-    tk.check_access("package_update", context, auth_dict)
-    return {"success": True}
+    # Dataset admin and editor collaborators can edit from the dashboard.
+    # _package_update allows those collaborators and returns a success dict.
+    return _package_update(context, {"id": package.id})
 
 def pending_dataset_delete(context: Context, data_dict: DataDict) -> AuthResult:
     return tk.check_access("package_delete", context, data_dict)

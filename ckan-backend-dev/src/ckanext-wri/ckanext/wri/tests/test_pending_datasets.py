@@ -3,7 +3,6 @@ import pytest
 import ckan.tests.factories as factories
 from ckan.logic import NotAuthorized, ValidationError, get_action
 from ckan import model
-import ckanext.wri.logic.auth.auth as auth_module
 from ckanext.wri.model.pending_datasets import PendingDatasets
 import unittest.mock as mock
 
@@ -346,15 +345,17 @@ def test_approve_pending_dataset_rejects_a_payload_for_a_different_dataset():
 
 
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
-def test_pending_dataset_update_auth_uses_stored_visibility(monkeypatch):
+def test_pending_dataset_update_allows_a_dataset_collaborator():
+    sysadmin = factories.Sysadmin()
+    collaborator = factories.User()
     organization = factories.Organization()
     dataset = factories.Dataset(
         private=False,
         rw_dataset=True,
-        title="Draft dataset",
+        title="Public dataset",
         wri_data=False,
         owner_org=organization["id"],
-        visibility_type="draft",
+        visibility_type="public",
         technical_notes="http://example.com/technical_notes.pdf",
         connectorType="rest",
         provider="cartodb",
@@ -362,26 +363,37 @@ def test_pending_dataset_update_auth_uses_stored_visibility(monkeypatch):
         authors=[{"name": "Datopian", "email": "datopian@example.com"}],
         maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
     )
-    captured = {}
-
-    def fake_check_access(action, context, data_dict=None):
-        captured["action"] = action
-        captured["data_dict"] = dict(data_dict or {})
-        return True
-
-    monkeypatch.setattr(auth_module.tk, "check_access", fake_check_access)
-    result = auth_module.pending_dataset_update(
-        {"model": model, "user": "editor"},
+    sysadmin_context = {
+        "model": model,
+        "session": model.Session,
+        "user": sysadmin["name"],
+        "ignore_auth": True,
+    }
+    get_action("package_collaborator_create")(
+        sysadmin_context,
         {
-            "package_id": dataset["id"],
-            "package_data": {"visibility_type": "public"},
+            "id": dataset["id"],
+            "user_id": collaborator["id"],
+            "capacity": "editor",
         },
     )
+    get_action("pending_dataset_create")(
+        sysadmin_context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
 
-    assert result == {"success": True}
-    assert captured["action"] == "package_update"
-    assert captured["data_dict"]["id"] == dataset["id"]
-    assert captured["data_dict"]["visibility_type"] == "draft"
+    updated = dict(dataset)
+    updated["title"] = "Collaborator title"
+    result = get_action("pending_dataset_update")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": collaborator["name"],
+        },
+        {"package_id": dataset["id"], "package_data": updated},
+    )
+
+    assert result["package_data"]["title"] == "Collaborator title"
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
