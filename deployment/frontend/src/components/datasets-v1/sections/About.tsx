@@ -2,6 +2,7 @@ import { Button } from '@/components/_shared/Button';
 import { TextWithReadMore } from '@/components/_shared/TextWithReadMore';
 import { type WriDataset } from '@/schema/ckan.schema';
 import classNames from '@/utils/classnames';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import Link from 'next/link';
 
 export function About({
@@ -36,6 +37,7 @@ export function About({
               ? highlighted(`tags[${index}].name`)
               : highlighted(`tags[${index}]`);
     };
+    const restrictionsHtml = sanitizeRichText(dataset.restrictions);
     const topics =
         dataset.groups?.filter((group) => group.type === 'group') ?? [];
     //@ts-ignore
@@ -257,7 +259,7 @@ export function About({
                             </TextWithReadMore>
                         </div>
                     )}
-                    {dataset?.restrictions && (
+                    {restrictionsHtml && (
                         <div>
                             <h3
                                 className={`font-acumin text-base font-normal w-fit text-black ${highlighted(
@@ -277,7 +279,7 @@ export function About({
                                 <div
                                     className="prose max-w-none prose-sm prose-a:text-wri-green"
                                     dangerouslySetInnerHTML={{
-                                        __html: dataset?.restrictions ?? '',
+                                        __html: restrictionsHtml,
                                     }}
                                 ></div>
                             </TextWithReadMore>
