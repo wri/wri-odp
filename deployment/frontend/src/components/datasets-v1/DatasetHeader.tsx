@@ -17,6 +17,7 @@ import { type OpenIn, type WriDataset } from '@/schema/ckan.schema';
 import { Menu, Transition } from '@headlessui/react';
 import { Fragment } from 'react';
 import classNames from '@/utils/classnames';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import { getFormatColor } from '@/utils/formatColors';
 import { useSession } from 'next-auth/react';
 import { DefaultTooltip } from '../_shared/Tooltip';
@@ -379,6 +380,22 @@ flex items-center gap-x-1 mt-4 w-fit
     );
 }
 
+const CAUTION_LABEL =
+    '<span class="font-acumin font-semibold text-black">Caution: </span>';
+
+function cautionHeaderHtml(cautions: string | null | undefined): string {
+    const safe = sanitizeRichText(cautions);
+    if (!safe) {
+        return '';
+    }
+
+    if (safe.startsWith('<p>')) {
+        return safe.replace(/^<p>/, `<p>${CAUTION_LABEL}`);
+    }
+
+    return `${CAUTION_LABEL}${safe}`;
+}
+
 export function DatasetHeader({
     dataset,
     setTabularResource,
@@ -398,6 +415,7 @@ export function DatasetHeader({
     datasetAuth?: boolean;
     is_approved?: boolean;
 }) {
+    const cautionsHtml = cautionHeaderHtml(dataset?.cautions);
     const router = useRouter();
     const [expanded, setExpanded] = useState(false);
     const { tempLayerAsLayerobj, prevLayerGroups, setToggleLayergroups } =
@@ -858,7 +876,7 @@ export function DatasetHeader({
                         )}
                     </div>
                 </div>
-                {dataset?.cautions && (
+                {cautionsHtml && (
                     <div className="flex flex-col max-w-[560px] lg:flex-row rounded-sm bg-cyan-700 bg-opacity-10 p-[11px] pr-[30px] gap-y-2 lg:gap-x-2 lg:gap-y-0 leading-[1.125rem]">
                         <ExclamationTriangleIcon className=" grow max-h-8 max-w-8 text-[#F3B229] sm:h-12 sm:w-12 stroke-black" />
                         <div className=" pt-2 ">
@@ -867,15 +885,7 @@ export function DatasetHeader({
                                     ${expanded ? '' : 'line-clamp-4 '}
                                     ${highlighted('cautions')}   `}
                                 dangerouslySetInnerHTML={{
-                                    __html: (dataset?.cautions ?? '')
-                                        .replace(
-                                            /^<p>/,
-                                            `<p><span class="font-acumin font-semibold text-black">Caution: ${' '}</span>`
-                                        )
-                                        .replace(
-                                            /^(?!<p>)/,
-                                            `<span class="font-acumin font-semibold text-black">Caution: ${' '}</span>`
-                                        ),
+                                    __html: cautionsHtml,
                                 }}
                             ></div>
 

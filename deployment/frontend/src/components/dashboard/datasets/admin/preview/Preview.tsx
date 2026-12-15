@@ -1,4 +1,5 @@
 import classNames from '@/utils/classnames';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import { Disclosure, Transition } from '@headlessui/react';
 import { PaperClipIcon } from '@heroicons/react/20/solid';
 import {
@@ -134,7 +135,7 @@ export function Preview({ formObj }: { formObj: UseFormReturn<DatasetFormType> }
                                 <FullDescription label="Description">
                                     <div
                                         dangerouslySetInnerHTML={{
-                                            __html: watch('notes') ?? '_',
+                                            __html: sanitizeRichText(watch('notes') ?? '_'),
                                         }}
                                     ></div>
                                 </FullDescription>
@@ -209,21 +210,21 @@ export function Preview({ formObj }: { formObj: UseFormReturn<DatasetFormType> }
                                     <FullDescription label="Cautions">
                                         <div
                                             dangerouslySetInnerHTML={{
-                                                __html: watch('cautions') ?? '_',
+                                                __html: sanitizeRichText(watch('cautions') ?? '_'),
                                             }}
                                         ></div>
                                     </FullDescription>
                                     <FullDescription label="Methodology">
                                         <div
                                             dangerouslySetInnerHTML={{
-                                                __html: watch('methodology') ?? '_',
+                                                __html: sanitizeRichText(watch('methodology') ?? '_'),
                                             }}
                                         ></div>
                                     </FullDescription>
                                     <FullDescription label="Dataset API">
                                         <div
                                             dangerouslySetInnerHTML={{
-                                                __html: watch('usecases') ?? '_',
+                                                __html: sanitizeRichText(watch('usecases') ?? '_'),
                                             }}
                                         ></div>
                                     </FullDescription>

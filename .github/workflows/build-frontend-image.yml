@@ -139,7 +139,7 @@ jobs:
           echo "SYS_ADMIN_API_KEY=$TOKEN" >> $GITHUB_ENV
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build and push Frontend image
         env:

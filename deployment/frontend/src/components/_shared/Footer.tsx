@@ -14,7 +14,6 @@ type ctaLinks = {
 interface FooterProps {
     links?: ctaLinks;
     style?: string;
-    isHome?: boolean;
 }
 
 export default function Footer({
@@ -30,7 +29,6 @@ export default function Footer({
         ],
     },
     style = 'mt-16',
-    isHome = false,
 }: FooterProps) {
     osanoListeners();
 

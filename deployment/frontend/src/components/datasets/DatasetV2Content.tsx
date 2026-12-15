@@ -266,10 +266,10 @@ export default function DatasetV2Content({
     const citationHtml = dataset.citation ?? '';
     const releaseNotesHtml = dataset.release_notes ?? '';
     const useCasesHtml = dataset.usecases ?? '';
-    const descriptionContentHtml = stripCmsTypography(descriptionHtml);
-    const methodologyContentHtml = stripCmsTypography(methodologyHtml);
+    const descriptionContentHtml = sanitizeRichText(stripCmsTypography(descriptionHtml));
+    const methodologyContentHtml = sanitizeRichText(stripCmsTypography(methodologyHtml));
     const citationContentHtml = stripCmsTypography(citationHtml);
-    const useCasesContentHtml = stripCmsTypography(useCasesHtml);
+    const useCasesContentHtml = sanitizeRichText(stripCmsTypography(useCasesHtml));
     const releaseNotesContentHtml = sanitizeRichText(stripCmsTypography(releaseNotesHtml));
     const additionalReadingLinks = getAdditionalReadingLinks(dataset);
 
@@ -280,11 +280,13 @@ export default function DatasetV2Content({
         'related-datasets',
     ]);
     const hasContactDetailsSection = hasContactDetailsFromSection(dataset);
-    const hasDescription = hasValue(descriptionHtml);
+    const hasDescription = hasValue(descriptionContentHtml);
     const hasAdditionalReadingSection = hasAdditionalReading(dataset);
     const hasCitation = hasValue(citationHtml);
     const hasMethodology =
-        hasValue(methodologyHtml) || hasValue(useCasesHtml) || hasValue(dataset.technical_notes);
+        hasValue(methodologyContentHtml) ||
+        hasValue(useCasesContentHtml) ||
+        hasValue(dataset.technical_notes);
     const hasRelatedDatasets = hasDatasetKeywords(dataset) || hasValue(relatedDatasets);
     const hasReleaseNotes = hasValue(releaseNotesContentHtml);
     const hasAdditionalMetadataSection = hasAdditionalMetadata(dataset);

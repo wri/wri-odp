@@ -1,19 +1,9 @@
-import {
-    Fragment,
-    useRef,
-    useState,
-    type Dispatch,
-    type SetStateAction,
-} from 'react';
+import { Fragment, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { Combobox } from '@headlessui/react';
 import { ChevronDownIcon } from '@heroicons/react/20/solid';
 import classNames from '@/utils/classnames';
 import { CheckIcon, XMarkIcon } from '@heroicons/react/24/outline';
-import {
-    Popover,
-    PopoverContent,
-    PopoverTrigger,
-} from '@/components/_shared/Popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/_shared/Popover';
 import { Button } from '@/components/_shared/Button';
 import { DefaultTooltip } from '@/components/_shared/Tooltip';
 import { type DatasetFormType } from '@/schema/dataset.schema';
@@ -38,36 +28,18 @@ interface MulTextProps {
     setValue: Dispatch<SetStateAction<string[]>>;
 }
 
-function defaultSelectedOptions(
-    options: Option[],
-    filters: Filter[]
-): string[] {
-    // return array of string from .label
-    const f = filters
-        .filter((f) => f.key === 'tags')
-        .map((f) => options.find((o) => o.value === f.value)?.label);
-
-    return f as string[];
-}
-
 export default function TagMulText({
     options = [],
     name,
     title,
     tooltip = 'Remove item',
-    facetSelectedCount,
     setFacetSelectedCount,
     setFilters,
-    filters,
     value,
     setValue,
 }: MulTextProps) {
     const [open, setOpen] = useState(false);
     const ref = useRef<HTMLButtonElement>(null);
-    const [selected, setSelected] = useState<string[]>([]);
-    // const [value, setValue] = useState<string[]>(
-    //     defaultSelectedOptions(options, filters) || []
-    // )
     const [query, setQuery] = useState('');
 
     const filteredOptions =
@@ -78,7 +50,7 @@ export default function TagMulText({
               });
 
     const onChange = (event: string[]) => {
-        setValue((prev) => [...event]);
+        setValue([...event]);
         setFacetSelectedCount((prev) => {
             const newFacetSelectedCount = { ...prev };
             newFacetSelectedCount[name] = event.length;
@@ -86,14 +58,21 @@ export default function TagMulText({
         });
         setFilters((prev) => {
             const newFilters = prev.filter((f) => f.key !== 'tags');
-            event.forEach((e) => {
-                let value = options.find((o) => o.label === e)?.value;
-                value = value!;
+            event.forEach((label) => {
+                const existing = prev.find((f) => f.key === 'tags' && f.label === label);
+                if (existing) {
+                    newFilters.push(existing);
+                    return;
+                }
+                const option = options.find((o) => o.label === label);
+                if (!option) {
+                    throw new Error(`Unknown tag option: ${label}`);
+                }
                 newFilters.push({
                     key: 'tags',
                     title: 'Tags',
-                    value: value,
-                    label: e,
+                    value: option.value,
+                    label: option.label,
                 });
             });
             return newFilters;
@@ -131,8 +110,7 @@ export default function TagMulText({
                                                     e.stopPropagation();
                                                     onChange(
                                                         value.filter(
-                                                            (option: string) =>
-                                                                option !== item
+                                                            (option: string) => option !== item
                                                         )
                                                     );
                                                 }}
@@ -158,9 +136,7 @@ export default function TagMulText({
                     onChange={(e) => onChange(e)}
                     multiple
                 >
-                    <span className="font-acumin text-base font-semibold text-black">
-                        {title}
-                    </span>
+                    <span className="font-acumin text-base font-semibold text-black">{title}</span>
                     <div className="relative isolate">
                         <Combobox.Input
                             id={`${name}SearchInput`}
@@ -177,13 +153,11 @@ export default function TagMulText({
                                 key={option.label}
                                 className={({ active }) =>
                                     classNames(
-                                        active
-                                            ? 'bg-blue-800 text-white'
-                                            : 'text-gray-900',
+                                        active ? 'bg-blue-800 text-white' : 'text-gray-900',
                                         'relative group cursor-default select-none py-2 pl-3 pr-9'
                                     )
                                 }
-                                value={option.value}
+                                value={option.label}
                             >
                                 {({ selected }) => (
                                     <>
@@ -191,9 +165,7 @@ export default function TagMulText({
                                             <CheckIcon
                                                 className={classNames(
                                                     'mr-2 h-4 w-4 text-blue-800 group-hover:text-white',
-                                                    selected
-                                                        ? 'opacity-100'
-                                                        : 'opacity-0'
+                                                    selected ? 'opacity-100' : 'opacity-0'
                                                 )}
                                             />
                                             {option.label}

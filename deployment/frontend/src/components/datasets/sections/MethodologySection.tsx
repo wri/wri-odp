@@ -5,6 +5,7 @@ import {
     getThemedLineHeight,
     getThemedSpacing,
 } from '@worldresources/wri-design-systems';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import { hasValue } from '../utils/text';
 
 type Props = {
@@ -20,6 +21,9 @@ export default function MethodologySection({
     technicalNotesUrl,
     cmsContentClassName,
 }: Props) {
+    const safeMethodologyHtml = sanitizeRichText(methodologyHtml);
+    const safeUseCasesHtml = sanitizeRichText(useCasesHtml);
+
     return (
         <section
             id="methodology"
@@ -47,7 +51,7 @@ export default function MethodologySection({
                     gap: getThemedSpacing(400),
                 }}
             >
-                {hasValue(methodologyHtml) && (
+                {hasValue(safeMethodologyHtml) && (
                     <div
                         className={cmsContentClassName}
                         style={{
@@ -56,12 +60,12 @@ export default function MethodologySection({
                             lineHeight: getThemedLineHeight(600),
                         }}
                         dangerouslySetInnerHTML={{
-                            __html: methodologyHtml,
+                            __html: safeMethodologyHtml,
                         }}
                     ></div>
                 )}
 
-                {hasValue(useCasesHtml) && (
+                {hasValue(safeUseCasesHtml) && (
                     <>
                         <h3 className="font-semibold">Use cases</h3>
                         <div
@@ -72,7 +76,7 @@ export default function MethodologySection({
                                 lineHeight: getThemedLineHeight(600),
                             }}
                             dangerouslySetInnerHTML={{
-                                __html: useCasesHtml,
+                                __html: safeUseCasesHtml,
                             }}
                         ></div>
                     </>

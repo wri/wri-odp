@@ -17,6 +17,7 @@ import python from 'highlight.js/lib/languages/python';
 import js from 'highlight.js/lib/languages/javascript';
 import r from 'highlight.js/lib/languages/r';
 import { addCopyButton } from '@/utils/highlight';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import classNames from '@/utils/classnames';
 import { Tab } from '@headlessui/react';
 import {
@@ -180,9 +181,8 @@ const UseCases = ({ usecases }: { usecases: string }) => {
                 id={`code-block-${dataset.id}`}
                 className="prose w-full max-w-7xl prose-sm prose-a:text-wri-green prose-pre:bg-pre-code prose-pre:text-black prose-pre:text-base"
                 dangerouslySetInnerHTML={{
-                    __html: usecases.replaceAll(
-                        '{% DATASET_URL %}',
-                        ckanDatasetGetUrl
+                    __html: sanitizeRichText(
+                        usecases.replaceAll('{% DATASET_URL %}', ckanDatasetGetUrl)
                     ),
                 }}
             ></div>
