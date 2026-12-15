@@ -13,6 +13,7 @@ import DatasetV2Map from './DatasetMap';
 import DatasetDetailsHeader from './DatasetDetailsHeader';
 import { constrainedHeaderContainerClassName } from './DatasetDetailsHeader/DatasetDetailsHeaderContent';
 import { stripHtmlToText } from '@/utils/datasetJsonLd';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import CitationSection from './sections/CitationSection';
 import MethodologySection from './sections/MethodologySection';
 import ContactDetailsSection, {
@@ -269,7 +270,7 @@ export default function DatasetV2Content({
     const methodologyContentHtml = stripCmsTypography(methodologyHtml);
     const citationContentHtml = stripCmsTypography(citationHtml);
     const useCasesContentHtml = stripCmsTypography(useCasesHtml);
-    const releaseNotesContentHtml = stripCmsTypography(releaseNotesHtml);
+    const releaseNotesContentHtml = sanitizeRichText(stripCmsTypography(releaseNotesHtml));
     const additionalReadingLinks = getAdditionalReadingLinks(dataset);
 
     const cautionsText = stripHtmlToText(dataset.cautions);
@@ -285,7 +286,7 @@ export default function DatasetV2Content({
     const hasMethodology =
         hasValue(methodologyHtml) || hasValue(useCasesHtml) || hasValue(dataset.technical_notes);
     const hasRelatedDatasets = hasDatasetKeywords(dataset) || hasValue(relatedDatasets);
-    const hasReleaseNotes = hasValue(releaseNotesHtml);
+    const hasReleaseNotes = hasValue(releaseNotesContentHtml);
     const hasAdditionalMetadataSection = hasAdditionalMetadata(dataset);
 
     const sectionItems = [
