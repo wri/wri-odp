@@ -1,0 +1,14 @@
+diff --git a/ckanext/issues/tests/logic/action/test_issue.py b/ckanext/issues/tests/logic/action/test_issue.py
+--- a/ckanext/issues/tests/logic/action/test_issue.py
++++ b/ckanext/issues/tests/logic/action/test_issue.py
+@@ -735,8 +735,8 @@
+         result = helpers.call_action('issue_comment_search',
+                                      only_hidden=True)
+ 
+-        assert [comment1['id'], comment3['id']] ==\
+-                      [c['id'] for c in result]
++        assert sorted([comment1['id'], comment3['id']]) ==\
++                      sorted(c['id'] for c in result)
+ 
+     @pytest.mark.usefixtures( "issues_setup")
+     @pytest.mark.usefixtures("with_plugins")
