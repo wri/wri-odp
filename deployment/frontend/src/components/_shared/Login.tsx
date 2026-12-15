@@ -61,7 +61,6 @@ function SignInForm({
     const [errorMessage, setErrorMessage] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [isLoadingAzure, setIsLoadingAzure] = useState(false);
-    const [isLoadingOkta, setIsLoadingOkta] = useState(false);
 
     const {
         register,
@@ -87,20 +86,6 @@ function SignInForm({
             setErrorMessage('Azure AD Sign-in failed');
         }
         setIsLoadingAzure(false);
-    };
-
-    const handleOktaSignIn = async () => {
-        setIsLoadingOkta(true);
-        try {
-            await signIn('okta', {
-                callbackUrl: '/dashboard',
-                redirect: false,
-            });
-        } catch (error) {
-            console.error('Okta Sign-in error:', error);
-            setErrorMessage('Okta Sign-in failed');
-        }
-        setIsLoadingOkta(false);
     };
 
     return (
