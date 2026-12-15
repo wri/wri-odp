@@ -150,6 +150,9 @@ export default function DatasetV2Page({
                 <DatasetV2Content
                     dataset={isCurrentVersion && prevDataset ? prevDataset : dataset}
                     diffFields={isCurrentVersion ? [] : diffFields}
+                    pendingExist={pendingExist}
+                    isCurrentVersion={isCurrentVersion}
+                    generalAuthorized={generalAuthorized}
                 />
             </DatasetV2Layout>
         </>

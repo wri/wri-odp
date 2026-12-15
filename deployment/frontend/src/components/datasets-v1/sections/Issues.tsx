@@ -45,7 +45,7 @@ export default function Issues({
         q !== '' ? issues?.filter((issue) => index.search(q).includes(issue.id)) : issues;
 
     return (
-        <section id="issues">
+        <section id="issues" className="scroll-mt-32">
             <div className="relative pb-5">
                 <input
                     onChange={(e) => setQ(e.target.value)}
