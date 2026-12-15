@@ -20,6 +20,7 @@ import {
     DownloadPopup,
 } from '@/components/_shared/DownloadPopup';
 import { type WriDataset } from '@/schema/ckan.schema';
+import { openSafeDownloadUrl } from '@/utils/safeDownloadUrl';
 
 export function DownloadButton({
     datafile,
@@ -40,14 +41,14 @@ export function DownloadButton({
     );
     const createDownloadEvent = api.downloadEvents.createEvents.useMutation({
         onSuccess: () => {
-            window.open(pendingDownloadUrl, '_target');
+            openSafeDownloadUrl(pendingDownloadUrl);
             setShowDownloadForm(false);
         },
         onError: (err) => {
             toast('Failed to send your information', {
                 type: 'error',
-            }),
-                window.open(pendingDownloadUrl, '_target');
+            });
+            openSafeDownloadUrl(pendingDownloadUrl);
             setShowDownloadForm(false);
         },
     });
@@ -118,7 +119,7 @@ export function DownloadButton({
             setPendingDownloadUrl(url);
             setShowDownloadForm(true);
         } else {
-            window.open(url, '_target');
+            openSafeDownloadUrl(url);
         }
     };
 
@@ -175,7 +176,7 @@ export function DownloadButton({
     };
 
     const handleSkip = () => {
-        window.open(pendingDownloadUrl, '_target');
+        openSafeDownloadUrl(pendingDownloadUrl);
         setShowDownloadForm(false);
     };
 
