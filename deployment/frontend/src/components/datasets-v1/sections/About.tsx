@@ -2,6 +2,7 @@ import { Button } from '@/components/_shared/Button';
 import { TextWithReadMore } from '@/components/_shared/TextWithReadMore';
 import { type WriDataset } from '@/schema/ckan.schema';
 import classNames from '@/utils/classnames';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import Link from 'next/link';
 
 export function About({
@@ -36,6 +37,8 @@ export function About({
               ? highlighted(`tags[${index}].name`)
               : highlighted(`tags[${index}]`);
     };
+    const notesHtml = sanitizeRichText(dataset.notes);
+    const reasonForAddingHtml = sanitizeRichText(dataset.reason_for_adding);
     const topics =
         dataset.groups?.filter((group) => group.type === 'group') ?? [];
     //@ts-ignore
@@ -57,7 +60,7 @@ export function About({
                     />
                 ))}
             </div>
-            {dataset?.notes && (
+            {notesHtml && (
                 <div>
                     <h3
                         className={`font-acumin text-base font-normal w-fit text-black ${highlighted(
@@ -77,7 +80,7 @@ export function About({
                         <div
                             className="prose max-w-none prose-sm prose-a:text-wri-green prose-pre:bg-pre-code prose-pre:text-black prose-pre:text-base"
                             dangerouslySetInnerHTML={{
-                                __html: dataset?.notes ?? '',
+                                __html: notesHtml,
                             }}
                         ></div>
                     </TextWithReadMore>
@@ -230,7 +233,7 @@ export function About({
                     </div>
                 )}
                 <div className="flex max-w-[36rem] flex-col gap-y-8">
-                    {dataset?.reason_for_adding && (
+                    {reasonForAddingHtml && (
                         <div>
                             <h3
                                 className={`font-acumin text-base font-normal w-fit text-black ${highlighted(
@@ -250,8 +253,7 @@ export function About({
                                 <div
                                     className="prose max-w-none prose-sm prose-a:text-wri-green"
                                     dangerouslySetInnerHTML={{
-                                        __html:
-                                            dataset?.reason_for_adding ?? '',
+                                        __html: reasonForAddingHtml,
                                     }}
                                 ></div>
                             </TextWithReadMore>

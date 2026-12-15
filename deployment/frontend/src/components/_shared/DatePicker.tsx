@@ -10,7 +10,13 @@ import {
 import { Button } from './Button';
 import { CalendarIcon } from '@heroicons/react/24/outline';
 
-export function DatePicker({ date, setDate }: { date?: string; setDate: any }) {
+export function DatePicker({
+    date,
+    setDate,
+}: {
+    date?: string;
+    setDate: (date: string) => void;
+}) {
     const dateObj = date ? new Date(date) : undefined;
     return (
         <Popover>

@@ -19,7 +19,7 @@ type DownloadFormData = {
   otherAffiliation?: string;
   organization?: string;
   jobTitle?: string;
-  interests?: { label: string; value: string }[];
+  interests?: string[];
   acceptTerms: boolean;
 };
 
@@ -46,6 +46,10 @@ export const downloadEventSchema = z.object({
 });
 
 export type DownloadEventForm = z.infer<typeof downloadEventSchema>;
+
+type DownloadPopupValues = DownloadEventForm & {
+  acceptTerms: boolean;
+};
 
 const affiliationOptions = [
   'Government',
@@ -82,14 +86,14 @@ export function DownloadPopup({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: any) => void;
+  onSubmit: (data: DownloadPopupValues) => void;
   title: string;
   downloadButton: React.ReactNode;
   dataset: WriDataset;
   skipButton?: React.ReactNode;
   subtitle?: string;
 }) {
-  const formObj = useForm({
+  const formObj = useForm<DownloadPopupValues>({
     resolver: zodResolver(
       downloadEventSchema
         .extend({
@@ -479,7 +483,7 @@ export function DirectDownloadPopup({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: any) => void;
+  onSubmit: (data: DownloadFormData) => void;
   title: string;
   downloadButton: React.ReactNode;
   skipButton: React.ReactNode;
