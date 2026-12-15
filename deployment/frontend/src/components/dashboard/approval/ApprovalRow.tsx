@@ -112,7 +112,6 @@ function filteredDataset(dataset: WriDataset) {
         {
             title: 'Release Notes',
             description: dataset?.release_notes ?? '',
-            isHtml: true,
         },
     ];
 }
@@ -470,20 +469,8 @@ function SubCardProfile({
                                             <TableCell className="font-acumin text-xs font-normal text-black">
                                                 {key.title}
                                             </TableCell>
-                                            <TableCell className="font-acumin text-xs font-normal text-black">
-                                                {!key.isHtml ? (
-                                                    key.description
-                                                ) : (
-                                                    <div
-                                                        className="prose max-w-none prose-sm pr-8 text-justify prose-a:text-wri-green"
-                                                        dangerouslySetInnerHTML={{
-                                                            __html: sanitizeRichText(
-                                                                key?.description ??
-                                                                    ''
-                                                            ),
-                                                        }}
-                                                    ></div>
-                                                )}
+                                            <TableCell className="font-acumin text-xs font-normal text-black whitespace-pre-wrap break-words">
+                                                {key.description}
                                             </TableCell>
                                         </TableRow>
                                     );
