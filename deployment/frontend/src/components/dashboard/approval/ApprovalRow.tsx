@@ -470,7 +470,12 @@ function SubCardProfile({
                                                 {key.title}
                                             </TableCell>
                                             <TableCell className="font-acumin text-xs font-normal text-black whitespace-pre-wrap break-words">
-                                                {key.description}
+                                                {key.title === 'Release Notes'
+                                                    ? renderDiffString(
+                                                          key.description,
+                                                          key.title
+                                                      )
+                                                    : key.description}
                                             </TableCell>
                                         </TableRow>
                                     );
