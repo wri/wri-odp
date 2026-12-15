@@ -178,8 +178,12 @@ def pending_dataset_show(context: Context, data_dict: DataDict) -> AuthResult:
 
 
 def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
-    print("CHECKING PENDING DATASET UPDATE AUTH", flush=True)
-    return tk.check_access("package_update", context, data_dict)
+    # Authorize the dataset being written, not a caller-supplied id. package_update
+    # reads id, and package_data can contain any other package id.
+    package_id = data_dict.get("package_id")
+    if not isinstance(package_id, str) or not package_id:
+        return {"success": False, "msg": tk._("package_id is required")}
+    return tk.check_access("package_update", context, {"id": package_id})
 
 def pending_dataset_delete(context: Context, data_dict: DataDict) -> AuthResult:
     return tk.check_access("package_delete", context, data_dict)

@@ -1,7 +1,7 @@
 import pytest
 
 import ckan.tests.factories as factories
-from ckan.logic import get_action
+from ckan.logic import NotAuthorized, get_action
 from ckan import model
 import unittest.mock as mock
 
@@ -113,6 +113,8 @@ def test_pending_dataset_update(mail_user):
         "package_data": dataset,
     }
     context = {
+        "model": model,
+        "session": model.Session,
         "user": user["name"],
         "user_obj": user,
     }
@@ -138,6 +140,66 @@ def test_pending_dataset_update(mail_user):
     assert result["package_id"] == dataset["id"]
     assert result["package_data"] == dataset
     assert result["package_data"]["title"] == "New Title"
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_rejects_callers_who_cannot_update_the_package():
+    sysadmin = factories.Sysadmin()
+    outsider = factories.User()
+    victim_org = factories.Organization()
+    other_org = factories.Organization(
+        users=[{"name": outsider["name"], "capacity": "admin"}]
+    )
+    dataset_fields = dict(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    victim = factories.Dataset(owner_org=victim_org["id"], **dataset_fields)
+    other = factories.Dataset(
+        owner_org=other_org["id"], name="other-dataset", **dataset_fields
+    )
+    sysadmin_context = {
+        "model": model,
+        "session": model.Session,
+        "user": sysadmin["name"],
+    }
+    get_action("pending_dataset_create")(
+        sysadmin_context,
+        {"package_id": victim["id"], "package_data": victim},
+    )
+
+    payload = {
+        "id": other["id"],
+        "package_id": victim["id"],
+        "package_data": {
+            **victim,
+            "invented_field": "<img src=x onerror=alert(1)>",
+        },
+    }
+    anonymous = {"model": model, "session": model.Session, "user": ""}
+    outsider_context = {
+        "model": model,
+        "session": model.Session,
+        "user": outsider["name"],
+    }
+
+    with pytest.raises(NotAuthorized):
+        get_action("pending_dataset_update")(anonymous, payload)
+    with pytest.raises(NotAuthorized):
+        get_action("pending_dataset_update")(outsider_context, payload)
+
+    stored = get_action("pending_dataset_show")(
+        sysadmin_context, {"package_id": victim["id"]}
+    )
+    assert "invented_field" not in stored["package_data"]
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")

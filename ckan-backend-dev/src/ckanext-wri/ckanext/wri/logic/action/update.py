@@ -170,6 +170,7 @@ def notification_bulk_update(
 def pending_dataset_update(context: Context, data_dict: DataDict):
     """Update a Pending Dataset"""
     context["for_approval"] = True
+    _check_access("pending_dataset_update", context, data_dict)
     package_id = data_dict.get("package_id")
     package_data = data_dict.get("package_data")
 
