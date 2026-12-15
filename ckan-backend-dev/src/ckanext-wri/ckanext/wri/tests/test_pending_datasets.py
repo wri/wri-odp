@@ -3,6 +3,7 @@ import pytest
 import ckan.tests.factories as factories
 from ckan.logic import NotAuthorized, get_action
 from ckan import model
+import ckanext.wri.logic.auth.auth as auth_module
 import unittest.mock as mock
 
 
@@ -239,6 +240,45 @@ def test_pending_dataset_update_allows_an_org_editor():
     )
 
     assert result["package_data"]["title"] == "Editor title"
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_auth_uses_stored_visibility(monkeypatch):
+    organization = factories.Organization()
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="Draft dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="draft",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    captured = {}
+
+    def fake_check_access(action, context, data_dict=None):
+        captured["action"] = action
+        captured["data_dict"] = dict(data_dict or {})
+        return True
+
+    monkeypatch.setattr(auth_module.tk, "check_access", fake_check_access)
+    result = auth_module.pending_dataset_update(
+        {"model": model, "user": "editor"},
+        {
+            "package_id": dataset["id"],
+            "package_data": {"visibility_type": "public"},
+        },
+    )
+
+    assert result == {"success": True}
+    assert captured["action"] == "package_update"
+    assert captured["data_dict"]["id"] == dataset["id"]
+    assert captured["data_dict"]["visibility_type"] == "draft"
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
