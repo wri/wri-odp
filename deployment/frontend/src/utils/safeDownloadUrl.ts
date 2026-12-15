@@ -3,8 +3,11 @@
  * Relative paths resolve against base so the data-api download proxy still works.
  * javascript:, data:, and other schemes return null.
  */
-export function safeDownloadUrl(url: string, base: string): string | null {
-    if (!url.trim()) {
+export function safeDownloadUrl(
+    url: string | null | undefined,
+    base: string
+): string | null {
+    if (!url || !url.trim()) {
         return null;
     }
 
@@ -22,7 +25,7 @@ export function safeDownloadUrl(url: string, base: string): string | null {
     return parsed.href;
 }
 
-export function openSafeDownloadUrl(url: string): void {
+export function openSafeDownloadUrl(url: string | null | undefined): void {
     if (typeof window === 'undefined') {
         return;
     }

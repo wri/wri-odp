@@ -32,8 +32,10 @@ describe('safeDownloadUrl', () => {
         }
     });
 
-    it('drops empty values', () => {
+    it('drops empty and missing values', () => {
         expect(safeDownloadUrl('', base)).toBeNull();
         expect(safeDownloadUrl('   ', base)).toBeNull();
+        expect(safeDownloadUrl(undefined, base)).toBeNull();
+        expect(safeDownloadUrl(null, base)).toBeNull();
     });
 });
