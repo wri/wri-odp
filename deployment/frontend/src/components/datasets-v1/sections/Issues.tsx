@@ -13,6 +13,7 @@ import { ErrorDisplay } from '@/components/_shared/InputGroup';
 import { Button, LoaderButton } from '@/components/_shared/Button';
 import { api } from '@/utils/api';
 import notify from '@/utils/notify';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import dynamic from 'next/dynamic';
 const Modal = dynamic(() => import('@/components/_shared/Modal'), {
     ssr: false,
@@ -195,7 +196,7 @@ function IssueCard({
                     <p
                         className="font-light text-base w-full sm:w-[80%] text-[#1A1919]"
                         dangerouslySetInnerHTML={{
-                            __html: issue.description,
+                            __html: sanitizeRichText(issue.description),
                         }}
                     ></p>
                     <div className="flex items-center gap-x-1 ">
@@ -248,7 +249,7 @@ function IssueCard({
                                 <p
                                     className="mt-1 line-clamp-2 text-sm leading-6 text-gray-600"
                                     dangerouslySetInnerHTML={{
-                                        __html: comment.comment,
+                                        __html: sanitizeRichText(comment.comment),
                                     }}
                                 ></p>
                             </div>
