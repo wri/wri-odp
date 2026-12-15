@@ -167,6 +167,34 @@ def notification_bulk_update(
     return user_notifications
 
 
+def _require_pending_payload_targets_package(context, package_id, package_data):
+    """Approval later calls package_update with ignore_auth on this payload.
+
+    package_update writes whichever dataset package_data['id'] names, so that
+    id has to be the dataset this pending row is for.
+    """
+    if not isinstance(package_data, dict):
+        raise tk.ValidationError(_("package_data is required"))
+
+    package = None
+    if isinstance(package_id, str) and package_id:
+        package = context["model"].Package.get(package_id)
+    if package is None:
+        raise tk.ValidationError(_("Dataset not found"))
+
+    payload_id = package_data.get("id")
+    payload_package = None
+    if isinstance(payload_id, str) and payload_id:
+        payload_package = context["model"].Package.get(payload_id)
+    if payload_package is None or payload_package.id != package.id:
+        raise tk.ValidationError(
+            _("package_data id must match the dataset being updated")
+        )
+
+    package_data["id"] = package.id
+    return package
+
+
 def pending_dataset_update(context: Context, data_dict: DataDict):
     """Update a Pending Dataset"""
     context["for_approval"] = True
@@ -179,6 +207,8 @@ def pending_dataset_update(context: Context, data_dict: DataDict):
 
     if not package_data:
         raise tk.ValidationError(_("package_data is required"))
+
+    _require_pending_payload_targets_package(context, package_id, package_data)
 
     pending_dataset = None
 
@@ -667,6 +697,10 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
         if dataset_dict:
             pending_dataset = dataset_dict
     # Pretty print pending_dataset
+
+    # The pending row is keyed by dataset_id. Reject a payload that names
+    # another dataset before package_update applies it with auth ignored.
+    _require_pending_payload_targets_package(context, dataset_id, pending_dataset)
 
     # Update Dataset Information
     pending_dataset["approval_status"] = "approved"

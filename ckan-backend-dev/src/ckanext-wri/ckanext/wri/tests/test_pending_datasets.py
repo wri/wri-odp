@@ -1,9 +1,10 @@
 import pytest
 
 import ckan.tests.factories as factories
-from ckan.logic import NotAuthorized, get_action
+from ckan.logic import NotAuthorized, ValidationError, get_action
 from ckan import model
 import ckanext.wri.logic.auth.auth as auth_module
+from ckanext.wri.model.pending_datasets import PendingDatasets
 import unittest.mock as mock
 
 
@@ -240,6 +241,108 @@ def test_pending_dataset_update_allows_an_org_editor():
     )
 
     assert result["package_data"]["title"] == "Editor title"
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_rejects_a_payload_for_a_different_dataset():
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset_fields = dict(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    dataset = factories.Dataset(owner_org=organization["id"], **dataset_fields)
+    other = factories.Dataset(
+        owner_org=organization["id"], name="other-dataset", **dataset_fields
+    )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": sysadmin["name"],
+    }
+    get_action("pending_dataset_create")(
+        context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+
+    with pytest.raises(ValidationError):
+        get_action("pending_dataset_update")(
+            context,
+            {
+                "package_id": dataset["name"],
+                "package_data": {**dataset, "id": other["id"], "title": "Stolen"},
+            },
+        )
+
+    stored = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["id"] == dataset["id"]
+    assert stored["package_data"]["title"] != "Stolen"
+
+    same_dataset = get_action("pending_dataset_update")(
+        context,
+        {
+            "package_id": dataset["id"],
+            "package_data": {**dataset, "id": dataset["name"], "title": "Same dataset"},
+        },
+    )
+    assert same_dataset["package_data"]["id"] == dataset["id"]
+    assert same_dataset["package_data"]["title"] == "Same dataset"
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_approve_pending_dataset_rejects_a_payload_for_a_different_dataset():
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset_fields = dict(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    dataset = factories.Dataset(owner_org=organization["id"], **dataset_fields)
+    other = factories.Dataset(
+        owner_org=organization["id"],
+        name="approval-other-dataset",
+        title="Other dataset",
+        **{key: value for key, value in dataset_fields.items() if key != "title"},
+    )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": sysadmin["name"],
+    }
+    get_action("pending_dataset_create")(
+        context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    PendingDatasets.update(
+        dataset["id"],
+        {**dataset, "id": other["id"], "title": "Stolen"},
+    )
+
+    with pytest.raises(ValidationError):
+        get_action("approve_pending_dataset")(
+            context, {"dataset_id": dataset["id"]}
+        )
+
+    unchanged = get_action("package_show")(context, {"id": other["id"]})
+    assert unchanged["title"] == "Other dataset"
 
 
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
