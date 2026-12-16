@@ -143,8 +143,9 @@ def test_pending_dataset_update(mail_user):
     assert result["package_data"]["title"] == "New Title"
 
 
+@mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
-def test_pending_dataset_update_rejects_callers_who_cannot_update_the_package():
+def test_pending_dataset_update_rejects_callers_who_cannot_update_the_package(mail_user):
     sysadmin = factories.Sysadmin()
     outsider = factories.User()
     victim_org = factories.Organization()
@@ -203,8 +204,9 @@ def test_pending_dataset_update_rejects_callers_who_cannot_update_the_package():
     assert "invented_field" not in stored["package_data"]
 
 
+@mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
-def test_pending_dataset_update_allows_an_org_editor():
+def test_pending_dataset_update_allows_an_org_editor(mail_user):
     editor = factories.User()
     organization = factories.Organization(
         users=[{"name": editor["name"], "capacity": "editor"}]
@@ -242,8 +244,9 @@ def test_pending_dataset_update_allows_an_org_editor():
     assert result["package_data"]["title"] == "Editor title"
 
 
+@mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
-def test_pending_dataset_update_rejects_a_payload_for_a_different_dataset():
+def test_pending_dataset_update_rejects_a_payload_for_a_different_dataset(mail_user):
     sysadmin = factories.Sysadmin()
     organization = factories.Organization()
     dataset_fields = dict(
@@ -298,8 +301,9 @@ def test_pending_dataset_update_rejects_a_payload_for_a_different_dataset():
     assert same_dataset["package_data"]["title"] == "Same dataset"
 
 
+@mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
-def test_approve_pending_dataset_rejects_a_payload_for_a_different_dataset():
+def test_approve_pending_dataset_rejects_a_payload_for_a_different_dataset(mail_user):
     sysadmin = factories.Sysadmin()
     organization = factories.Organization()
     dataset_fields = dict(
@@ -344,8 +348,9 @@ def test_approve_pending_dataset_rejects_a_payload_for_a_different_dataset():
     assert unchanged["title"] == "Other dataset"
 
 
+@mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
-def test_pending_dataset_update_allows_a_dataset_collaborator():
+def test_pending_dataset_update_allows_a_dataset_collaborator(mail_user):
     sysadmin = factories.Sysadmin()
     collaborator = factories.User()
     organization = factories.Organization()
