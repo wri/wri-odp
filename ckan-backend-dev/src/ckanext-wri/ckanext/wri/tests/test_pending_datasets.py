@@ -351,7 +351,7 @@ def test_approve_pending_dataset_rejects_a_payload_for_a_different_dataset(mail_
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.ckan_config("ckan.auth.allow_dataset_collaborators", True)
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
-def test_pending_dataset_update_allows_a_dataset_collaborator(mail_user):
+def test_pending_dataset_update_follows_package_update_for_a_public_collaborator(mail_user):
     sysadmin = factories.Sysadmin()
     collaborator = factories.User()
     organization = factories.Organization()
@@ -390,16 +390,20 @@ def test_pending_dataset_update_allows_a_dataset_collaborator(mail_user):
 
     updated = dict(dataset)
     updated["title"] = "Collaborator title"
-    result = get_action("pending_dataset_update")(
-        {
-            "model": model,
-            "session": model.Session,
-            "user": collaborator["name"],
-        },
-        {"package_id": dataset["id"], "package_data": updated},
-    )
+    with pytest.raises(NotAuthorized):
+        get_action("pending_dataset_update")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": collaborator["name"],
+            },
+            {"package_id": dataset["id"], "package_data": updated},
+        )
 
-    assert result["package_data"]["title"] == "Collaborator title"
+    stored = get_action("pending_dataset_show")(
+        sysadmin_context, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "Public dataset"
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")

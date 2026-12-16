@@ -188,9 +188,17 @@ def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
     if package is None:
         return {"success": False, "msg": tk._("Dataset not found")}
 
-    # Dataset admin and editor collaborators can edit from the dashboard.
-    # _package_update allows those collaborators and returns a success dict.
-    return _package_update(context, {"id": package.id})
+    # Run the installed package_update chain for this dataset. That includes
+    # this extension's visibility rules and any other plugin chained onto
+    # package_update. The stored visibility is what that chain already uses;
+    # package_data must not be able to choose a different one.
+    # check_access returns True, and this auth function has to return a dict.
+    auth_dict = {"id": package.id}
+    visibility = package.extras.get("visibility_type") if package.extras is not None else None
+    if isinstance(visibility, str) and visibility:
+        auth_dict["visibility_type"] = visibility
+    tk.check_access("package_update", context, auth_dict)
+    return {"success": True}
 
 def pending_dataset_delete(context: Context, data_dict: DataDict) -> AuthResult:
     return tk.check_access("package_delete", context, data_dict)
