@@ -290,6 +290,20 @@ def package_patch(context: Context, data_dict: DataDict):
     # Override for authors/maintainers validation/formatting
     _pending_dataset = stringify_actor_objects(_pending_dataset)
 
+    # pending_dataset_update is what decides the caller may store this payload.
+    # The live metadata write below uses ignore_auth and commits on its own, so
+    # a denial has to happen before that write.
+    pending_context_data = {
+        "package_id": dataset_id,
+        "package_data": _pending_dataset,
+    }
+    _check_access("pending_dataset_update", context, pending_context_data)
+
+    previous_metadata = {
+        "id": dataset_id,
+        "approval_status": dataset_details.get("approval_status"),
+        "visibility_type": dataset_details.get("visibility_type"),
+    }
     patch_dataset = logic.action.patch.package_patch(
         {"ignore_auth": True},
         {
@@ -302,22 +316,24 @@ def package_patch(context: Context, data_dict: DataDict):
             ),
         },
     )
+
+    def _restore_live_metadata():
+        logic.action.patch.package_patch({"ignore_auth": True}, previous_metadata)
+
     try:
         pending_update = tk.get_action("pending_dataset_update")(
             context,
-            {
-                "package_id": dataset_id,
-                "package_data": _pending_dataset,
-            },
+            pending_context_data,
         )
     except logic.NotFound:
-        pending_update = tk.get_action("pending_dataset_create")(
-            context,
-            {
-                "package_id": dataset_id,
-                "package_data": _pending_dataset,
-            },
-        )
+        try:
+            pending_update = tk.get_action("pending_dataset_create")(
+                context,
+                pending_context_data,
+            )
+        except Exception:
+            _restore_live_metadata()
+            raise
         if (
             _pending_dataset.get("visibility_type") != "private"
             and _pending_dataset.get("visibility_type") != "draft"
@@ -335,6 +351,9 @@ def package_patch(context: Context, data_dict: DataDict):
                     "action": "pending_dataset",
                 },
             )
+    except Exception:
+        _restore_live_metadata()
+        raise
     return pending_update.get("package_data")
 
 def find_differences(original: Dict[str, Any], new: Dict[str, Any], path: str = "") -> List[Tuple[str, Any, Any]]:

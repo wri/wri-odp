@@ -335,6 +335,81 @@ def test_pending_dataset_update_allows_a_group_the_editor_can_manage(mail_user):
     assert topic["id"] in [group.get("id") for group in result["package_data"]["groups"]]
 
 
+def _set_package_extra(package_id, key, value):
+    extra = (
+        model.Session.query(model.PackageExtra)
+        .filter_by(package_id=package_id, key=key)
+        .first()
+    )
+    if extra is None:
+        model.Session.add(
+            model.PackageExtra(package_id=package_id, key=key, value=value)
+        )
+    else:
+        extra.value = value
+    model.repo.commit()
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_does_not_change_live_metadata_when_pending_update_is_denied(mail_user):
+    sysadmin = factories.Sysadmin()
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    foreign_group = factories.Group()
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="public",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    stored_pending = dict(dataset)
+    stored_pending["groups"] = [{"id": foreign_group["id"]}]
+    get_action("pending_dataset_update")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": sysadmin["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": stored_pending},
+    )
+    _set_package_extra(dataset["id"], "approval_status", "approved")
+    _set_package_extra(dataset["id"], "visibility_type", "public")
+
+    with pytest.raises(NotAuthorized):
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "owner_org": organization["id"],
+                "title": "Patched title",
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    live = get_action("package_show")(
+        {"ignore_auth": True}, {"id": dataset["id"]}
+    )
+    assert live["approval_status"] == "approved"
+    assert live["visibility_type"] == "public"
+
+
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_pending_dataset_update_rejects_a_payload_for_a_different_dataset(mail_user):
