@@ -517,7 +517,12 @@ def test_package_patch_does_not_change_live_metadata_when_pending_update_is_deni
         maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
     )
     stored_pending = dict(dataset)
-    stored_pending["groups"] = [{"id": foreign_group["id"]}]
+    # pending_dataset_show resolves each group by name. An id-only group
+    # makes that lookup fail, and package_patch then authorizes the live
+    # dataset instead of this payload.
+    stored_pending["groups"] = [
+        {"id": foreign_group["id"], "name": foreign_group["name"]}
+    ]
     get_action("pending_dataset_update")(
         {
             "model": model,
