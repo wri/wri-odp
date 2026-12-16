@@ -192,21 +192,27 @@ def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
     # this extension's visibility rules and any other plugin chained onto
     # package_update. The stored visibility is what that chain already uses;
     # package_data must not be able to choose a different one.
-    # Proposed groups are included because approval later applies this payload
-    # with auth ignored. _check_group_auth can then reject a group the editor
-    # is not allowed to manage.
+    # Approval later applies this payload with auth ignored. package_update
+    # appends applications onto groups before that write, so both lists are
+    # checked here. _check_group_auth rejects a group the editor cannot manage.
     # check_access returns True, and this auth function has to return a dict.
     auth_dict = {"id": package.id}
     package_data = data_dict.get("package_data")
-    if isinstance(package_data, dict) and "groups" in package_data:
+    if isinstance(package_data, dict) and (
+        "groups" in package_data or package_data.get("applications")
+    ):
         groups = package_data.get("groups") or []
-        if not isinstance(groups, list):
+        applications = package_data.get("applications") or []
+        applications_ok = isinstance(applications, list) and all(
+            isinstance(item, dict) for item in applications
+        )
+        if not isinstance(groups, list) or not applications_ok:
             return {
                 "success": False,
                 "msg": tk._("User %s not authorized to edit these groups")
                 % str(context.get("user")),
             }
-        auth_dict["groups"] = groups
+        auth_dict["groups"] = groups + applications
     visibility = package.extras.get("visibility_type") if package.extras is not None else None
     if isinstance(visibility, str) and visibility:
         auth_dict["visibility_type"] = visibility
