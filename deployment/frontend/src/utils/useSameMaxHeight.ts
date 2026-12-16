@@ -48,7 +48,7 @@ const add = (key: string, element: Target) => {
     return () => {
         const item = store[key];
         const index = item ? item.indexOf(element) : null;
-        if (item && index && index > -1) {
+        if (item && index !== null && index > -1) {
             item.splice(index, 1);
         }
     };
