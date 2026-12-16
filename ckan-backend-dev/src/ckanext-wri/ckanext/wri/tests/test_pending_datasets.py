@@ -263,7 +263,7 @@ def test_pending_dataset_update_rejects_a_payload_for_a_different_dataset(mail_u
     )
     dataset = factories.Dataset(owner_org=organization["id"], **dataset_fields)
     other = factories.Dataset(
-        owner_org=organization["id"], name="other-dataset", **dataset_fields
+        owner_org=organization["id"], name="mismatched-dataset", **dataset_fields
     )
     context = {
         "model": model,
@@ -349,6 +349,7 @@ def test_approve_pending_dataset_rejects_a_payload_for_a_different_dataset(mail_
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.ckan_config("ckan.auth.allow_dataset_collaborators", True)
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_pending_dataset_update_allows_a_dataset_collaborator(mail_user):
     sysadmin = factories.Sysadmin()
