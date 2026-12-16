@@ -246,6 +246,97 @@ def test_pending_dataset_update_allows_an_org_editor(mail_user):
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_rejects_groups_the_editor_cannot_manage(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    foreign_group = factories.Group()
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": editor["name"],
+    }
+    get_action("pending_dataset_create")(
+        context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+
+    updated = dict(dataset)
+    updated["groups"] = [{"id": foreign_group["id"]}]
+    with pytest.raises(NotAuthorized):
+        get_action("pending_dataset_update")(
+            context,
+            {"package_id": dataset["id"], "package_data": updated},
+        )
+
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    stored_group_ids = [group.get("id") for group in stored["package_data"].get("groups") or []]
+    assert foreign_group["id"] not in stored_group_ids
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_allows_a_group_the_editor_can_manage(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    topic = factories.Group(
+        users=[{"name": editor["name"], "capacity": "member"}]
+    )
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": editor["name"],
+    }
+    get_action("pending_dataset_create")(
+        context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+
+    updated = dict(dataset)
+    updated["title"] = "Grouped title"
+    updated["groups"] = [{"id": topic["id"]}]
+    result = get_action("pending_dataset_update")(
+        context,
+        {"package_id": dataset["id"], "package_data": updated},
+    )
+
+    assert result["package_data"]["title"] == "Grouped title"
+    assert topic["id"] in [group.get("id") for group in result["package_data"]["groups"]]
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_pending_dataset_update_rejects_a_payload_for_a_different_dataset(mail_user):
     sysadmin = factories.Sysadmin()
     organization = factories.Organization()
