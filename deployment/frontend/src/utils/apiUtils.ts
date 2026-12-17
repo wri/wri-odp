@@ -39,6 +39,7 @@ import {
     createLayerRw,
     createDatasetRw,
     deleteLayerRw,
+    deleteDatasetRw,
     assertFullfilled,
 } from './rwUtils';
 import { getAdditionalReadingFromDataset } from './additionalReading';
@@ -2184,6 +2185,45 @@ export async function deleteDatasetView(datasetId: string, id: string) {
     return result;
 }
 
+async function reserveReviewedApproval(
+    datasetId: string,
+    session: Session,
+    pendingLastModified: string | null,
+    pendingRowPresent: boolean,
+) {
+    const response = await fetch(`${env.CKAN_URL}/api/3/action/reserve_pending_approval`, {
+        method: 'POST',
+        headers: {
+            Authorization: session.user.apikey,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            dataset_id: datasetId,
+            pending_last_modified: pendingLastModified,
+            pending_row_present: pendingRowPresent,
+        }),
+    });
+    const data = (await response.json()) as CkanResponse<null>;
+    if (!data.success && data.error) {
+        throw Error(JSON.stringify(data.error).concat('reserve_pending_approval'));
+    }
+}
+
+async function releaseReviewedApproval(datasetId: string, session: Session) {
+    const response = await fetch(`${env.CKAN_URL}/api/3/action/release_pending_approval`, {
+        method: 'POST',
+        headers: {
+            Authorization: session.user.apikey,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ dataset_id: datasetId }),
+    });
+    const data = (await response.json()) as CkanResponse<null>;
+    if (!data.success && data.error) {
+        console.error(data.error);
+    }
+}
+
 export async function approvePendingDataset(datasetId: string, session: Session) {
     const response = await fetch(
         `${env.CKAN_URL}/api/3/action/pending_dataset_show?package_id=${datasetId}`,
@@ -2241,6 +2281,18 @@ export async function approvePendingDataset(datasetId: string, session: Session)
         throw Error('package_data id must match the dataset being updated');
     }
     submittedDataset.id = initialdataset.id;
+    // Reject a newer pending row before creating or editing Resource Watch
+    // layers. The reservation also stops a save from landing during those calls.
+    await reserveReviewedApproval(
+        datasetId,
+        session,
+        pendingLastModified,
+        pendingRowPresent,
+    );
+    let createdRwDatasetId: string | null = null;
+    const createdLayers: ResourceFormType[] = [];
+    let dataset: CkanResponse<WriDataset>;
+    try {
     const InitialresourcesWithoutLayer = initialdataset.resources.filter(
         (r) => !r.layerObj && !r.layerObjRaw
     );
@@ -2277,6 +2329,7 @@ export async function approvePendingDataset(datasetId: string, session: Session)
         };
         const datasetRw = await createDatasetRw(rwDataset as DatasetFormType);
         rw_id = datasetRw.data.id;
+        createdRwDatasetId = rw_id;
     }
 
     const hasLayersToEdit = submittedDataset.resources.some((l) => l.rw_id && l.url);
@@ -2342,9 +2395,11 @@ export async function approvePendingDataset(datasetId: string, session: Session)
     }
 
     // filter fulfillped promises so typescript doesnt complain
+    const fulfilledLayers = resourcesToCreateLayer.filter(assertFullfilled).map((lp) => lp.value);
+    createdLayers.push(...fulfilledLayers);
     const resources = [
         ...resourcesWithoutLayer,
-        ...resourcesToCreateLayer.filter(assertFullfilled).map((lp) => lp.value),
+        ...fulfilledLayers,
         ...resourcesToEditLayer,
     ];
 
@@ -2385,11 +2440,31 @@ export async function approvePendingDataset(datasetId: string, session: Session)
             pending_row_present: pendingRowPresent,
         }),
     });
-    const dataset = (await datasetRes.json()) as CkanResponse<WriDataset>;
+    dataset = (await datasetRes.json()) as CkanResponse<WriDataset>;
     if (!dataset.success && dataset.error) {
         if (dataset.error.message)
             throw Error(JSON.stringify(dataset.error).concat('old_package_update'));
         throw Error(JSON.stringify(dataset.error).concat('old_package_update'));
+    }
+    } catch (error) {
+        await Promise.all(
+            createdLayers.map(async (layer) => {
+                try {
+                    await deleteLayerRw(layer);
+                } catch (cleanupError) {
+                    console.error(cleanupError);
+                }
+            }),
+        );
+        if (createdRwDatasetId) {
+            try {
+                await deleteDatasetRw(createdRwDatasetId);
+            } catch (cleanupError) {
+                console.error(cleanupError);
+            }
+        }
+        await releaseReviewedApproval(datasetId, session);
+        throw error;
     }
 
     // get and close all dataset issues
