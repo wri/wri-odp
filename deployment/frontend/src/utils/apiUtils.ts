@@ -2203,20 +2203,31 @@ async function reserveReviewedApproval(
             pending_row_present: pendingRowPresent,
         }),
     });
-    const data = (await response.json()) as CkanResponse<null>;
+    const data = (await response.json()) as CkanResponse<{ token: string }>;
     if (!data.success && data.error) {
         throw Error(JSON.stringify(data.error).concat('reserve_pending_approval'));
     }
+    if (!data.result?.token) {
+        throw Error('reserve_pending_approval did not return a token');
+    }
+    return data.result.token;
 }
 
-async function releaseReviewedApproval(datasetId: string, session: Session) {
+async function releaseReviewedApproval(
+    datasetId: string,
+    session: Session,
+    reservationToken: string,
+) {
     const response = await fetch(`${env.CKAN_URL}/api/3/action/release_pending_approval`, {
         method: 'POST',
         headers: {
             Authorization: session.user.apikey,
             'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ dataset_id: datasetId }),
+        body: JSON.stringify({
+            dataset_id: datasetId,
+            approval_reservation_token: reservationToken,
+        }),
     });
     const data = (await response.json()) as CkanResponse<null>;
     if (!data.success && data.error) {
@@ -2283,7 +2294,7 @@ export async function approvePendingDataset(datasetId: string, session: Session)
     submittedDataset.id = initialdataset.id;
     // Reject a newer pending row before creating or editing Resource Watch
     // layers. The reservation also stops a save from landing during those calls.
-    await reserveReviewedApproval(
+    const reservationToken = await reserveReviewedApproval(
         datasetId,
         session,
         pendingLastModified,
@@ -2438,6 +2449,7 @@ export async function approvePendingDataset(datasetId: string, session: Session)
             advance_approval_revision: true,
             pending_last_modified: pendingLastModified,
             pending_row_present: pendingRowPresent,
+            approval_reservation_token: reservationToken,
         }),
     });
     dataset = (await datasetRes.json()) as CkanResponse<WriDataset>;
@@ -2463,7 +2475,7 @@ export async function approvePendingDataset(datasetId: string, session: Session)
                 console.error(cleanupError);
             }
         }
-        await releaseReviewedApproval(datasetId, session);
+        await releaseReviewedApproval(datasetId, session, reservationToken);
         throw error;
     }
 
