@@ -275,6 +275,20 @@ def _lock_dataset_row(package_id: str) -> None:
         raise NotFound(_("Package was not found."))
 
 
+def _set_package_extra_value(package_id: str, key: str, value: str) -> None:
+    extra = (
+        model.Session.query(model.PackageExtra)
+        .filter_by(package_id=package_id, key=key)
+        .first()
+    )
+    if extra is None:
+        model.Session.add(
+            model.PackageExtra(package_id=package_id, key=key, value=value)
+        )
+        return
+    extra.value = value
+
+
 def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibility):
     """Mark the live dataset pending after its pending row has been saved.
 
@@ -282,6 +296,10 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     revision changed after this request read them. An approval can apply the
     pending row and leave the dataset approved with the same visibility; the
     revision is what shows that the row was consumed.
+
+    Only those two extras change. A full package_update would revalidate fields
+    that package_show does not return, and it would rewrite the rest of the
+    dataset while this request only means to record the pending state.
     """
     metadata_context = {
         "ignore_auth": True,
@@ -299,14 +317,22 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     ):
         model.Session.rollback()
         return
-    logic.action.patch.package_patch(
-        metadata_context,
-        {
-            "id": dataset_id,
-            "approval_status": "pending",
-            "visibility_type": proposed_visibility,
-        },
-    )
+    if isinstance(proposed_visibility, dict):
+        proposed_visibility = (
+            proposed_visibility.get("value")
+            or proposed_visibility.get("label")
+            or "draft"
+        )
+    _set_package_extra_value(dataset_id, "approval_status", "pending")
+    _set_package_extra_value(dataset_id, "visibility_type", str(proposed_visibility or "draft"))
+    model.Session.flush()
+    model.repo.commit()
+    try:
+        shown = tk.get_action("package_show")(metadata_context, {"id": dataset_id})
+        index_for("package").index_package(shown)
+    except Exception as exc:
+        model.Session.rollback()
+        log.error("Failed to index package %s after pending metadata update: %s", dataset_id, exc)
 
 
 def package_patch(context: Context, data_dict: DataDict):
