@@ -285,3 +285,40 @@ def test_existing_rw_dataset_can_be_saved_without_connector_fields(mail_user):
             title="Existing RW dataset revised",
         ),
     )
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_promoting_a_regular_dataset_to_rw_requires_connector_fields(mail_user):
+    user = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = factories.Dataset(
+        owner_org=organization["id"],
+        rw_dataset=False,
+        title="Regular dataset",
+        visibility_type="private",
+        technical_notes="http://example.com/technical_notes.pdf",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": user["name"],
+        "ignore_auth": True,
+    }
+
+    with pytest.raises(ValidationError) as excinfo:
+        dataset_cross_fields(
+            context,
+            _rw_dataset_payload(
+                organization["id"],
+                id=dataset["id"],
+                title="Now an RW dataset",
+            ),
+        )
+
+    assert "connectorType" in excinfo.value.error_dict
+    shown = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert shown["rw_dataset"] is False
+    assert shown["title"] == "Regular dataset"

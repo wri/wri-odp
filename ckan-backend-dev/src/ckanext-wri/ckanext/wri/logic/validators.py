@@ -466,13 +466,22 @@ def dataset_cross_fields(context: Context, data_dict: dict):
 
     # RW dataset rules. connectorType, provider, connectorUrl and tableName are
     # not dataset schema fields: package_show does not return them, and a later
-    # approval or pending-status write must still be able to save the package.
-    # package_create also accepts a caller-supplied id, so an id skips the
-    # rule only when that package already exists. A caller who sends one of
+    # approval or pending-status write of a dataset that is already RW must
+    # still be able to save the package. package_create also accepts a
+    # caller-supplied id, so an id skips the rule only when that package
+    # already exists and is already RW. Turning a regular dataset into an RW
+    # dataset still requires the connector fields. A caller who sends one of
     # the connector fields still has to satisfy the rule.
     connector_keys = ("connectorType", "provider", "connectorUrl", "tableName")
+    existing_package = (
+        _existing_package(context, data_dict) if data_dict.get("rw_dataset") else None
+    )
+    stored_rw = ""
+    if existing_package is not None and existing_package.extras is not None:
+        stored_rw = existing_package.extras.get("rw_dataset", "")
+    already_rw = str(stored_rw).strip().lower() == "true"
     if data_dict.get("rw_dataset") and (
-        _existing_package(context, data_dict) is None
+        not already_rw
         or any(key in data_dict for key in connector_keys)
     ):
         connector_type = data_dict.get("connectorType")
