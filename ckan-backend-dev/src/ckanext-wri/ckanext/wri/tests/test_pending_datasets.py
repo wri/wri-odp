@@ -1,4 +1,5 @@
 import pytest
+from sqlalchemy import text
 
 import ckan.tests.factories as factories
 from ckan.lib.search import SearchIndexError
@@ -142,6 +143,69 @@ def test_pending_dataset_update(mail_user):
     assert result["package_id"] == dataset["id"]
     assert result["package_data"] == dataset
     assert result["package_data"]["title"] == "New Title"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_waits_for_the_package_row_lock(mail_user):
+    user = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = factories.Dataset(
+        notes="My dataset description",
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": user["name"],
+        "ignore_auth": True,
+    }
+    get_action("pending_dataset_create")(
+        context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    # Approval holds this lock from the timestamp check through the delete.
+    connection = model.Session.get_bind().connect()
+    transaction = connection.begin()
+    connection.execute(
+        text("SELECT id FROM package WHERE id = :id FOR UPDATE"),
+        {"id": dataset["id"]},
+    )
+    model.Session.execute(text("SET lock_timeout = '500ms'"))
+    dataset["title"] = "Saved during approval"
+    try:
+        with pytest.raises(ValidationError):
+            get_action("pending_dataset_update")(
+                context,
+                {"package_id": dataset["id"], "package_data": dataset},
+            )
+        stored = get_action("pending_dataset_show")(
+            {"ignore_auth": True}, {"package_id": dataset["id"]}
+        )
+        assert stored["package_data"]["title"] == "My dataset"
+    finally:
+        transaction.rollback()
+        connection.close()
+        model.Session.rollback()
+        model.Session.execute(text("SET lock_timeout = 0"))
+        model.Session.commit()
+
+    dataset["title"] = "Saved after approval"
+    result = get_action("pending_dataset_update")(
+        context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    assert result["package_data"]["title"] == "Saved after approval"
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")

@@ -212,16 +212,26 @@ def pending_dataset_update(context: Context, data_dict: DataDict):
     if not package_data:
         raise tk.ValidationError(_("package_data is required"))
 
-    _require_pending_payload_targets_package(context, package_id, package_data)
-
-    pending_dataset = None
+    # Approval locks this package row, checks the pending timestamp, and
+    # deletes that row on commit. A save has to take the same lock and hold
+    # it until its own write commits, or it can land after the check and
+    # still be deleted.
+    package = _require_pending_payload_targets_package(
+        context, package_id, package_data
+    )
+    package_id = package.id
 
     try:
+        _lock_dataset_row(package_id)
         pending_dataset = PendingDatasets.update(
             package_id=package_id,
             package_data=package_data,
         )
+    except logic.NotFound:
+        model.Session.rollback()
+        raise
     except Exception as e:
+        model.Session.rollback()
         log.error(e)
         raise tk.ValidationError(e)
 
