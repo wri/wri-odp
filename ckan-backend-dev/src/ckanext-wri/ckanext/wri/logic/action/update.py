@@ -310,13 +310,50 @@ def _set_package_extra_value(package_id: str, key: str, value: str) -> None:
     extra.value = value
 
 
+def _visibility_value(visibility, fallback="draft"):
+    if isinstance(visibility, dict):
+        visibility = (
+            visibility.get("value")
+            or visibility.get("label")
+            or fallback
+        )
+    if not visibility:
+        visibility = fallback
+    return str(visibility or fallback)
+
+
+def _stored_pending_package_data(dataset_id):
+    """Read the pending row on the caller's transaction.
+
+    PendingDatasets.get commits and closes its session, which would drop the
+    package-row lock held around this metadata update.
+    """
+    pending = (
+        model.Session.query(PendingDatasets)
+        .filter(PendingDatasets.package_id == dataset_id)
+        .one_or_none()
+    )
+    if pending is None:
+        return None
+    if isinstance(pending.package_data, dict):
+        return pending.package_data
+    return {}
+
+
 def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibility):
     """Mark the live dataset pending after its pending row has been saved.
 
-    Nothing is written when approval status, visibility, or the approval
-    revision changed after this request read them. An approval can apply the
-    pending row and leave the dataset approved with the same visibility; the
-    revision is what shows that the row was consumed.
+    An approval is left untouched. That is a revision change, a deleted pending
+    row, or a live dataset that is no longer pending when its status or
+    visibility differ from the snapshot. An approval can apply the pending row
+    and leave the dataset approved with the same visibility; the revision is
+    what shows that the row was consumed.
+
+    Another pending save is not an approval. Both requests can read the same
+    approved snapshot, the later one can store a private payload, and the
+    earlier one can mark the live dataset pending and public. Skipping here
+    would leave that dataset public. The visibility written is the one on the
+    pending row now, which is the latest saved edit.
 
     Only those two extras change. A full package_update would revalidate fields
     that package_show does not return, and it would rewrite the rest of the
@@ -331,21 +368,29 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     }
     _lock_dataset_row(dataset_id)
     current = tk.get_action("package_show")(metadata_context, {"id": dataset_id})
-    if (
-        current.get("approval_status") != snapshot.get("approval_status")
-        or current.get("visibility_type") != snapshot.get("visibility_type")
-        or _approval_revision(dataset_id) != snapshot.get("approval_revision")
-    ):
+    if _approval_revision(dataset_id) != snapshot.get("approval_revision"):
         model.Session.rollback()
         return
-    if isinstance(proposed_visibility, dict):
-        proposed_visibility = (
-            proposed_visibility.get("value")
-            or proposed_visibility.get("label")
-            or "draft"
-        )
+    stored = _stored_pending_package_data(dataset_id)
+    if stored is None:
+        model.Session.rollback()
+        return
+    status_changed = current.get("approval_status") != snapshot.get("approval_status")
+    visibility_changed = (
+        current.get("visibility_type") != snapshot.get("visibility_type")
+    )
+    # A live dataset that left the pending state was changed by an approval
+    # or another direct write. A competing pending edit leaves it pending.
+    if (status_changed or visibility_changed) and current.get(
+        "approval_status"
+    ) != "pending":
+        model.Session.rollback()
+        return
+    visibility = _visibility_value(
+        stored.get("visibility_type") or proposed_visibility
+    )
     _set_package_extra_value(dataset_id, "approval_status", "pending")
-    _set_package_extra_value(dataset_id, "visibility_type", str(proposed_visibility or "draft"))
+    _set_package_extra_value(dataset_id, "visibility_type", visibility)
     model.Session.flush()
     model.repo.commit()
     try:

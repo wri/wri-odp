@@ -892,6 +892,146 @@ def test_package_patch_does_not_overwrite_visibility_changed_during_the_save(mai
     assert stored["package_data"]["title"] == "Concurrent title"
 
 
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_keeps_a_later_private_edit_after_an_earlier_public_mark(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="public",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    dataset["approval_status"] = "approved"
+    dataset["visibility_type"] = "public"
+    _set_package_extra(dataset["id"], "approval_status", "approved")
+    _set_package_extra(dataset["id"], "visibility_type", "public")
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    original_update = PendingDatasets.update
+
+    def update_and_mark_public(package_id, package_data):
+        result = original_update(package_id, package_data)
+        # The earlier pending save marks the live dataset public before this
+        # private payload's metadata update runs.
+        _set_package_extra(package_id, "approval_status", "pending")
+        _set_package_extra(package_id, "visibility_type", "public")
+        return result
+
+    with mock.patch.object(PendingDatasets, "update", update_and_mark_public):
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "owner_org": organization["id"],
+                "title": "Make it private",
+                "visibility_type": "private",
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "pending"
+    assert live["visibility_type"] == "private"
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["visibility_type"] == "private"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_publishes_the_latest_saved_visibility(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="public",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    dataset["approval_status"] = "approved"
+    dataset["visibility_type"] = "public"
+    _set_package_extra(dataset["id"], "approval_status", "approved")
+    _set_package_extra(dataset["id"], "visibility_type", "public")
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    original_update = PendingDatasets.update
+
+    def update_and_replace_with_private(package_id, package_data):
+        result = original_update(package_id, package_data)
+        later = dict(package_data)
+        later["visibility_type"] = "private"
+        later["title"] = "Later private"
+        original_update(package_id, later)
+        return result
+
+    with mock.patch.object(PendingDatasets, "update", update_and_replace_with_private):
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "owner_org": organization["id"],
+                "title": "Still public",
+                "visibility_type": "public",
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "pending"
+    assert live["visibility_type"] == "private"
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "Later private"
+    assert stored["package_data"]["visibility_type"] == "private"
+
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
