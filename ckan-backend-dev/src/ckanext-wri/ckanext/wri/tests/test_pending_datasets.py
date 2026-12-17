@@ -2101,6 +2101,48 @@ def test_reserve_pending_approval_uses_the_stored_visibility(mail_user):
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_a_failed_approval_does_not_commit_flushed_package_changes(mail_user):
+    import ckan.plugins.toolkit as tk
+
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    get_action("pending_dataset_create")(
+        context, {"package_id": dataset["id"], "package_data": dataset}
+    )
+    real_get_action = tk.get_action
+
+    def failing_get_action(name):
+        if name != "package_update":
+            return real_get_action(name)
+
+        def fail(context, data_dict):
+            package = model.Package.get(dataset["id"])
+            package.title = "Uncommitted approval"
+            model.Session.flush()
+            raise ValidationError({"message": "upload failed"})
+
+        return fail
+
+    with mock.patch("ckan.plugins.toolkit.get_action", side_effect=failing_get_action):
+        with pytest.raises(ValidationError):
+            get_action("approve_pending_dataset")(
+                context, {"dataset_id": dataset["id"]}
+            )
+
+    live = get_action("package_show")(context, {"id": dataset["id"]})
+    assert live["title"] == "My dataset"
+    edited = dict(dataset)
+    edited["title"] = "Saved after the failed approval"
+    result = get_action("pending_dataset_update")(
+        context, {"package_id": dataset["id"], "package_data": edited}
+    )
+    assert result["package_data"]["title"] == "Saved after the failed approval"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_reserve_pending_approval_rejects_a_revision_that_already_changed(mail_user):
     sysadmin = factories.Sysadmin()
     organization = factories.Organization()

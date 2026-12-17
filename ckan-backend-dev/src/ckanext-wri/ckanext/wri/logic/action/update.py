@@ -1676,6 +1676,10 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
             pending_dataset,
         )
     except Exception:
+        # package_update may have flushed resources or plugin hooks without
+        # committing. Clearing the reservation commits this session, so roll
+        # the failed approval back before that cleanup.
+        model.Session.rollback()
         for created in created_layers:
             try:
                 delete_layer_rw(created)
