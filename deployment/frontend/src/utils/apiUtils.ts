@@ -2213,6 +2213,67 @@ async function reserveReviewedApproval(
     return data.result.token;
 }
 
+async function approvalCommitted(
+    datasetId: string,
+    session: Session,
+    createdRwDatasetId: string | null,
+    createdLayers: ResourceFormType[],
+    pendingRowPresent: boolean,
+    pendingLastModified: string | null,
+): Promise<boolean | null> {
+    // True when this approval's commit is visible, false when it is not, and
+    // null when a lost response leaves the outcome unread. Compensation must
+    // not delete Resource Watch objects on null.
+    try {
+        if (pendingRowPresent) {
+            const pendingRes = await fetch(
+                `${env.CKAN_URL}/api/3/action/pending_dataset_show?package_id=${datasetId}`,
+                {
+                    headers: {
+                        Authorization: session.user.apikey,
+                        'Content-Type': 'application/json',
+                    },
+                },
+            );
+            const pending = (await pendingRes.json()) as CkanResponse<PendingDataset>;
+            if (
+                pending.success &&
+                pending.result?.package_data &&
+                Object.keys(pending.result.package_data).length > 0
+            ) {
+                if (
+                    pendingLastModified &&
+                    pending.result.last_modified !== pendingLastModified
+                ) {
+                    return null;
+                }
+                return false;
+            }
+            const pendingError = JSON.stringify(pending.error ?? '').toLowerCase();
+            if (pendingError.includes('not found')) return true;
+            return null;
+        }
+
+        const shown = await getOneDataset(datasetId, session);
+        const referenced = new Set<string>();
+        if (shown.rw_id) referenced.add(shown.rw_id);
+        for (const resource of shown.resources ?? []) {
+            if (resource.url) referenced.add(resource.url);
+            if (resource.rw_id) referenced.add(resource.rw_id);
+            if (resource.id) referenced.add(resource.id);
+        }
+        const createdRefs = [
+            createdRwDatasetId,
+            ...createdLayers.flatMap((layer) => [layer.url, layer.rw_id, layer.id]),
+        ].filter((value): value is string => Boolean(value));
+        if (createdRefs.length === 0) return null;
+        return createdRefs.some((value) => referenced.has(value));
+    } catch (readError) {
+        console.error(readError);
+        return null;
+    }
+}
+
 async function releaseReviewedApproval(
     datasetId: string,
     session: Session,
@@ -2303,6 +2364,8 @@ export async function approvePendingDataset(datasetId: string, session: Session)
     let createdRwDatasetId: string | null = null;
     const createdLayers: ResourceFormType[] = [];
     let dataset: CkanResponse<WriDataset>;
+    let approvalRequestSent = false;
+    let approvalRequestFinished = false;
     try {
     const InitialresourcesWithoutLayer = initialdataset.resources.filter(
         (r) => !r.layerObj && !r.layerObjRaw
@@ -2435,6 +2498,7 @@ export async function approvePendingDataset(datasetId: string, session: Session)
         };
     }) as Resource[];
 
+    approvalRequestSent = true;
     const datasetRes = await fetch(`${env.CKAN_URL}/api/action/old_package_update`, {
         method: 'POST',
         headers: {
@@ -2453,29 +2517,49 @@ export async function approvePendingDataset(datasetId: string, session: Session)
         }),
     });
     dataset = (await datasetRes.json()) as CkanResponse<WriDataset>;
+    approvalRequestFinished = true;
     if (!dataset.success && dataset.error) {
         if (dataset.error.message)
             throw Error(JSON.stringify(dataset.error).concat('old_package_update'));
         throw Error(JSON.stringify(dataset.error).concat('old_package_update'));
     }
     } catch (error) {
-        await Promise.all(
-            createdLayers.map(async (layer) => {
+        const outcome = approvalRequestSent
+            ? await approvalCommitted(
+                  datasetId,
+                  session,
+                  createdRwDatasetId,
+                  createdLayers,
+                  pendingRowPresent,
+                  pendingLastModified,
+              )
+            : false;
+        // The update was not sent, or CKAN finished and the commit is absent.
+        // A lost response stays unknown until a read shows the commit, and
+        // those Resource Watch objects stay in place.
+        const deleteCreated =
+            !approvalRequestSent || (approvalRequestFinished && outcome === false);
+        if (deleteCreated) {
+            await Promise.all(
+                createdLayers.map(async (layer) => {
+                    try {
+                        await deleteLayerRw(layer);
+                    } catch (cleanupError) {
+                        console.error(cleanupError);
+                    }
+                }),
+            );
+            if (createdRwDatasetId) {
                 try {
-                    await deleteLayerRw(layer);
+                    await deleteDatasetRw(createdRwDatasetId);
                 } catch (cleanupError) {
                     console.error(cleanupError);
                 }
-            }),
-        );
-        if (createdRwDatasetId) {
-            try {
-                await deleteDatasetRw(createdRwDatasetId);
-            } catch (cleanupError) {
-                console.error(cleanupError);
             }
         }
-        await releaseReviewedApproval(datasetId, session, reservationToken);
+        if (!approvalRequestSent || approvalRequestFinished || outcome === true) {
+            await releaseReviewedApproval(datasetId, session, reservationToken);
+        }
         throw error;
     }
 
