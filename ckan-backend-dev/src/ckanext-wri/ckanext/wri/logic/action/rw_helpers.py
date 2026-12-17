@@ -111,3 +111,24 @@ def edit_layer_rw(r):
         raise tk.Invalid(error_message)
 
     return r
+
+
+def delete_layer_rw(resource):
+    url = resource.get("url") if isinstance(resource, dict) else None
+    if not url:
+        return
+    headers = {
+        "Authorization": f"Bearer {config.get('ckanext.wri.rw_api_key')}",
+    }
+    requests.delete(url, headers=headers)
+
+
+def delete_dataset_rw(rw_id):
+    if not rw_id:
+        return
+    headers = {
+        "Authorization": f"Bearer {config.get('ckanext.wri.rw_api_key')}",
+    }
+    requests.delete(
+        f"https://api.resourcewatch.org/v1/dataset/{rw_id}", headers=headers
+    )

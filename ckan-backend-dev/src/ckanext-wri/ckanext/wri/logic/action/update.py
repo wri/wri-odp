@@ -17,6 +17,8 @@ from ckanext.wri.logic.auth import schema
 from ckanext.wri.logic.action.rw_helpers import (
     create_dataset_rw,
     create_layer_rw,
+    delete_dataset_rw,
+    delete_layer_rw,
     edit_layer_rw,
 )
 from ckanext.wri.logic.action.send_group_notification import (
@@ -223,12 +225,16 @@ def pending_dataset_update(context: Context, data_dict: DataDict):
 
     try:
         _lock_dataset_row(package_id)
+        model.Session.expire_all()
+        _reject_save_during_approval(package_id)
         pending_dataset = PendingDatasets.update(
             package_id=package_id,
             package_data=package_data,
         )
     except logic.NotFound:
         model.Session.rollback()
+        raise
+    except tk.ValidationError:
         raise
     except Exception as e:
         model.Session.rollback()
@@ -267,6 +273,13 @@ ADVANCE_APPROVAL_REVISION_KEY = "advance_approval_revision"
 PENDING_LAST_MODIFIED_KEY = "pending_last_modified"
 PENDING_ROW_PRESENT_KEY = "pending_row_present"
 
+# Set before Resource Watch calls. A pending save takes the package lock and
+# refuses to commit while this is current, so approval is not rejected only
+# after those external writes. It expires so a crashed approval cannot block
+# saves indefinitely.
+APPROVAL_RESERVATION_KEY = "approval_reservation"
+APPROVAL_RESERVATION_SECONDS = 600
+
 
 def _approval_revision(package_id: str) -> int:
     package = model.Package.get(package_id)
@@ -288,6 +301,82 @@ def _pending_applied_visibility(package_id: str):
     if not value:
         return None
     return _visibility_value(value)
+
+
+def _approval_reservation_active(package_id: str) -> bool:
+    # Read the column from the database. Package.get can return a cached
+    # row, and expire_on_commit is off, so that cache can miss a reservation
+    # another request just committed.
+    row = (
+        model.Session.query(model.Package.plugin_data)
+        .filter(model.Package.id == package_id)
+        .one_or_none()
+    )
+    plugin_data = row[0] if row else None
+    if not plugin_data:
+        return False
+    reservation = plugin_data.get(APPROVAL_RESERVATION_KEY)
+    if not isinstance(reservation, dict):
+        return False
+    expires_at = reservation.get("expires_at")
+    if not isinstance(expires_at, str):
+        return False
+    try:
+        deadline = datetime.datetime.fromisoformat(expires_at)
+    except ValueError:
+        return False
+    return deadline > datetime.datetime.utcnow()
+
+
+def _reject_save_during_approval(package_id: str) -> None:
+    if not _approval_reservation_active(package_id):
+        return
+    model.Session.rollback()
+    raise tk.ValidationError(
+        _(
+            "This dataset is being approved. Save it again in a moment."
+        )
+    )
+
+
+def _reserve_pending_approval(package_id: str, row_was_present, last_modified) -> None:
+    """Reject a stale review, then hold the revision until approval finishes."""
+    _lock_dataset_row(package_id)
+    model.Session.expire_all()
+    _reject_stale_approval(package_id, row_was_present, last_modified)
+    package = model.Package.get(package_id)
+    plugin_data = dict(package.plugin_data or {})
+    recorded = (
+        last_modified.isoformat()
+        if hasattr(last_modified, "isoformat")
+        else last_modified
+    )
+    plugin_data[APPROVAL_RESERVATION_KEY] = {
+        "last_modified": recorded,
+        "row_present": bool(row_was_present),
+        "expires_at": (
+            datetime.datetime.utcnow()
+            + datetime.timedelta(seconds=APPROVAL_RESERVATION_SECONDS)
+        ).isoformat(),
+    }
+    package.plugin_data = plugin_data
+    model.repo.commit()
+
+
+def _clear_approval_reservation(package_id: str) -> None:
+    _lock_dataset_row(package_id)
+    model.Session.expire_all()
+    package = model.Package.get(package_id)
+    if package is None:
+        model.Session.rollback()
+        return
+    plugin_data = dict(package.plugin_data or {})
+    if APPROVAL_RESERVATION_KEY not in plugin_data:
+        model.repo.commit()
+        return
+    plugin_data.pop(APPROVAL_RESERVATION_KEY, None)
+    package.plugin_data = plugin_data
+    model.repo.commit()
 
 
 def _set_pending_applied_visibility(package_id: str, visibility: str) -> None:
@@ -1298,6 +1387,13 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
             package_index.index_package(output)
         except Exception as e:
             log.error(f"Failed to index package {output['id']}: {e}")
+    if advance_approval_revision:
+        # The dataset update is already committed. A failed release only
+        # leaves the reservation until it expires, so approval still succeeds.
+        try:
+            _clear_approval_reservation(pkg.id)
+        except Exception as e:
+            log.error(e)
     return output
 
 
@@ -1351,6 +1447,43 @@ def old_package_patch(context: Context, data_dict: DataDict) -> ActionResult.Pac
     return _get_action("old_package_update")(context, patched)
 
 
+def reserve_pending_approval(context: Context, data_dict: DataDict):
+    """Hold the reviewed pending revision before external approval writes.
+
+    Resource Watch changes happen before old_package_update can reject a
+    newer pending row. Reserving first fails that review without those
+    writes, and pending_dataset_update will not commit while it is held.
+    """
+    dataset_id = data_dict.get("dataset_id") or data_dict.get("id")
+    if not dataset_id:
+        raise tk.ValidationError(_("dataset_id is required"))
+    _check_access("package_update", context, {"id": dataset_id})
+    package = model.Package.get(dataset_id)
+    if package is None:
+        raise NotFound(_("Package was not found."))
+    if "pending_row_present" in data_dict:
+        row_present = bool(data_dict.get("pending_row_present"))
+    else:
+        row_present = True
+    _reserve_pending_approval(
+        package.id, row_present, data_dict.get("pending_last_modified")
+    )
+    return {"dataset_id": package.id}
+
+
+def release_pending_approval(context: Context, data_dict: DataDict):
+    """Drop an approval reservation after the attempt stops."""
+    dataset_id = data_dict.get("dataset_id") or data_dict.get("id")
+    if not dataset_id:
+        raise tk.ValidationError(_("dataset_id is required"))
+    _check_access("package_update", context, {"id": dataset_id})
+    package = model.Package.get(dataset_id)
+    if package is None:
+        raise NotFound(_("Package was not found."))
+    _clear_approval_reservation(package.id)
+    return {"dataset_id": package.id}
+
+
 def approve_pending_dataset(context: Context, data_dict: DataDict):
     dataset_id = data_dict.get("dataset_id")
     context["for_approval"] = True
@@ -1385,7 +1518,10 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
 
     # The pending row is keyed by dataset_id. Reject a payload that names
     # another dataset before package_update applies it with auth ignored.
-    _require_pending_payload_targets_package(context, dataset_id, pending_dataset)
+    package = _require_pending_payload_targets_package(
+        context, dataset_id, pending_dataset
+    )
+    dataset_id = package.id
 
     # Update Dataset Information
     pending_dataset["approval_status"] = "approved"
@@ -1420,65 +1556,74 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
             resource["total_record_count"] = default_resource.get("total_record_count")
             resource["size"] = default_resource.get("size")
 
-    rw_id = pending_dataset.get("rw_id", None)
-    is_layer = any(r.get("format") == "Layer" for r in pending_dataset["resources"])
-    layer_filter = [r for r in pending_dataset["resources"] if r.get("connectorUrl")]
-    layer = layer_filter[0] if layer_filter else None
-
-    if not rw_id and is_layer and layer:
-        rw_dataset = {
-            "title": pending_dataset.get("title", ""),
-            "connectorType": layer.get("connectorType", ""),
-            "connectorUrl": layer.get("connectorUrl", ""),
-            "provider": layer.get("provider", ""),
-            "tableName": layer.get("tableName", ""),
-        }
-        dataset_rw = create_dataset_rw(rw_dataset)
-        rw_id = dataset_rw.get("id")
-
-    # Handle Layer Information
-    resources_to_edit_layer = []
-    resources_to_create_layer = []
-
-    for resource in pending_dataset["resources"]:
-        if (
-            ((resource.get("layerObjRaw")) or resource.get("layerObj"))
-            and resource.get("rw_id")
-            and resource.get("url")
-        ):
-            resources_to_edit_layer.append(edit_layer_rw(resource))
-        if (
-            (resource.get("layerObjRaw") or resource.get("layerObjRaw"))
-        ) and not resource.get("url"):
-            resources_to_create_layer.append(create_layer_rw(resource, rw_id))
-
-    resources = (
-        resources_without_layer + resources_to_create_layer + resources_to_edit_layer
+    # Validate this revision before Resource Watch writes, and keep a pending
+    # save from committing until the approval finishes or gives up.
+    _reserve_pending_approval(
+        dataset_id, pending_row_present, pending_last_modified
     )
-
-    pending_dataset["rw_id"] = rw_id
-
-    # Update resources
-    for resource in resources:
-        schema = (
-            resource.get("schema", {}).get("value")
-            if (
-                resource.get("schema")
-                and isinstance(resource.get("schema"), str) is not True
-            )
-            else {}
-        )
-        resource["format"] = resource.get("format", "")
-        resource["new"] = False
-        resource["layerObjRaw"] = None
-        resource["layerObj"] = None
-        resource["layer"] = None
-        resource["url_type"] = resource.get("type")
-        resource["schema"] = {"value": schema} if schema else "{}"
-        resource["url"] = resource.get("url", resource.get("name"))
-
-    # Update Dataset
+    created_rw_dataset_id = None
+    created_layers = []
     try:
+        rw_id = pending_dataset.get("rw_id", None)
+        is_layer = any(r.get("format") == "Layer" for r in pending_dataset["resources"])
+        layer_filter = [r for r in pending_dataset["resources"] if r.get("connectorUrl")]
+        layer = layer_filter[0] if layer_filter else None
+
+        if not rw_id and is_layer and layer:
+            rw_dataset = {
+                "title": pending_dataset.get("title", ""),
+                "connectorType": layer.get("connectorType", ""),
+                "connectorUrl": layer.get("connectorUrl", ""),
+                "provider": layer.get("provider", ""),
+                "tableName": layer.get("tableName", ""),
+            }
+            dataset_rw = create_dataset_rw(rw_dataset)
+            rw_id = dataset_rw.get("id")
+            created_rw_dataset_id = rw_id
+
+        resources_to_edit_layer = []
+        resources_to_create_layer = []
+
+        for resource in pending_dataset["resources"]:
+            if (
+                ((resource.get("layerObjRaw")) or resource.get("layerObj"))
+                and resource.get("rw_id")
+                and resource.get("url")
+            ):
+                resources_to_edit_layer.append(edit_layer_rw(resource))
+            if (
+                (resource.get("layerObjRaw") or resource.get("layerObjRaw"))
+            ) and not resource.get("url"):
+                created = create_layer_rw(resource, rw_id)
+                created_layers.append(created)
+                resources_to_create_layer.append(created)
+
+        resources = (
+            resources_without_layer
+            + resources_to_create_layer
+            + resources_to_edit_layer
+        )
+
+        pending_dataset["rw_id"] = rw_id
+
+        for resource in resources:
+            schema = (
+                resource.get("schema", {}).get("value")
+                if (
+                    resource.get("schema")
+                    and isinstance(resource.get("schema"), str) is not True
+                )
+                else {}
+            )
+            resource["format"] = resource.get("format", "")
+            resource["new"] = False
+            resource["layerObjRaw"] = None
+            resource["layerObj"] = None
+            resource["layer"] = None
+            resource["url_type"] = resource.get("type")
+            resource["schema"] = {"value": schema} if schema else "{}"
+            resource["url"] = resource.get("url", resource.get("name"))
+
         pending_dataset = stringify_actor_objects(pending_dataset)
         dataset = tk.get_action("package_update")(
             {
@@ -1488,8 +1633,22 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
             },
             pending_dataset,
         )
-    except Exception as err:
-        raise err
+    except Exception:
+        for created in created_layers:
+            try:
+                delete_layer_rw(created)
+            except Exception as cleanup_error:
+                log.error(cleanup_error)
+        if created_rw_dataset_id:
+            try:
+                delete_dataset_rw(created_rw_dataset_id)
+            except Exception as cleanup_error:
+                log.error(cleanup_error)
+        try:
+            _clear_approval_reservation(dataset_id)
+        except Exception as cleanup_error:
+            log.error(cleanup_error)
+        raise
 
     # Close Associated Issues
     try:

@@ -1872,6 +1872,86 @@ def _approval_context(user_name):
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_save_is_rejected_while_approval_holds_the_revision(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    get_action("pending_dataset_create")(
+        context, {"package_id": dataset["id"], "package_data": dataset}
+    )
+    shown = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    get_action("reserve_pending_approval")(
+        context,
+        {
+            "dataset_id": dataset["id"],
+            "pending_last_modified": shown["last_modified"],
+            "pending_row_present": True,
+        },
+    )
+    edited = dict(dataset)
+    edited["title"] = "Saved during approval"
+    with pytest.raises(ValidationError) as create_exc:
+        get_action("pending_dataset_create")(
+            context, {"package_id": dataset["id"], "package_data": edited}
+        )
+    assert "being approved" in str(create_exc.value)
+    with pytest.raises(ValidationError) as excinfo:
+        get_action("pending_dataset_update")(
+            context, {"package_id": dataset["id"], "package_data": edited}
+        )
+    assert "being approved" in str(excinfo.value)
+    stored = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "My dataset"
+
+    get_action("release_pending_approval")(context, {"dataset_id": dataset["id"]})
+    edited["title"] = "Saved after approval"
+    result = get_action("pending_dataset_update")(
+        context, {"package_id": dataset["id"], "package_data": edited}
+    )
+    assert result["package_data"]["title"] == "Saved after approval"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_reserve_pending_approval_rejects_a_revision_that_already_changed(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    get_action("pending_dataset_create")(
+        context, {"package_id": dataset["id"], "package_data": dataset}
+    )
+    shown = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    edited = dict(dataset)
+    edited["title"] = "Saved before approval"
+    get_action("pending_dataset_update")(
+        context, {"package_id": dataset["id"], "package_data": edited}
+    )
+    with pytest.raises(ValidationError) as excinfo:
+        get_action("reserve_pending_approval")(
+            context,
+            {
+                "dataset_id": dataset["id"],
+                "pending_last_modified": shown["last_modified"],
+                "pending_row_present": True,
+            },
+        )
+    assert "approve it again" in str(excinfo.value)
+    stored = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "Saved before approval"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_approval_does_not_apply_or_delete_a_pending_edit_saved_after_the_read(mail_user):
     sysadmin = factories.Sysadmin()
     organization = factories.Organization()

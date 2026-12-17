@@ -206,6 +206,18 @@ def _owner_org_change(context: Context, package, package_data):
     return None
 
 
+def reserve_pending_approval(context: Context, data_dict: DataDict) -> AuthResult:
+    dataset_id = data_dict.get("dataset_id") or data_dict.get("id")
+    if not isinstance(dataset_id, str) or not dataset_id:
+        return {"success": False, "msg": tk._("dataset_id is required")}
+    tk.check_access("package_update", context, {"id": dataset_id})
+    return {"success": True}
+
+
+def release_pending_approval(context: Context, data_dict: DataDict) -> AuthResult:
+    return reserve_pending_approval(context, data_dict)
+
+
 def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
     # Authorize the dataset being written, not a caller-supplied id. package_update
     # reads id, and package_data can contain any other package id.
