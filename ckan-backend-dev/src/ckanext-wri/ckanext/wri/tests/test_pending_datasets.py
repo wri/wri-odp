@@ -689,6 +689,84 @@ def test_package_patch_does_not_change_live_metadata_when_pending_update_is_deni
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_does_not_overwrite_visibility_changed_during_the_save(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="public",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    dataset["approval_status"] = "approved"
+    dataset["visibility_type"] = "public"
+    _set_package_extra(dataset["id"], "approval_status", "approved")
+    _set_package_extra(dataset["id"], "visibility_type", "public")
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    editor_context = {
+        "model": model,
+        "session": model.Session,
+        "user": editor["name"],
+    }
+    patch = {
+        "id": dataset["id"],
+        "owner_org": organization["id"],
+        "title": "Patched title",
+        "technical_notes": dataset["technical_notes"],
+        "maintainers": dataset["maintainers"],
+    }
+    get_action("package_patch")(editor_context, patch)
+
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "pending"
+    assert live["visibility_type"] == "public"
+
+    # An approval lands after this request has read the dataset and while its
+    # pending save is still running. Recovery must not put the old public
+    # snapshot back, and the live write must not mark it pending again.
+    _set_package_extra(dataset["id"], "approval_status", "approved")
+    _set_package_extra(dataset["id"], "visibility_type", "public")
+    original_update = PendingDatasets.update
+
+    def update_and_approve(package_id, package_data):
+        result = original_update(package_id, package_data)
+        _set_package_extra(package_id, "approval_status", "approved")
+        _set_package_extra(package_id, "visibility_type", "private")
+        return result
+
+    patch["title"] = "Concurrent title"
+    with mock.patch.object(PendingDatasets, "update", update_and_approve):
+        get_action("package_patch")(editor_context, patch)
+
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "approved"
+    assert live["visibility_type"] == "private"
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "Concurrent title"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_pending_dataset_update_rejects_a_payload_for_a_different_dataset(mail_user):
     sysadmin = factories.Sysadmin()
     organization = factories.Organization()

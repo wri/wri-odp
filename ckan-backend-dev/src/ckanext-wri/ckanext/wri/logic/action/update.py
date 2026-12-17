@@ -231,6 +231,55 @@ def issue_delete(context: Context, data_dict: DataDict):
     return "Issue delete is deprecated"
 
 
+def _lock_dataset_row(package_id: str) -> None:
+    """Block other edits of this dataset until the current transaction ends.
+
+    Visibility and approval status are package extras, so locking the package
+    row is what makes a later conditional write wait for an approval or save
+    that is already changing them.
+    """
+    locked = (
+        model.Session.query(model.Package.id)
+        .filter(model.Package.id == package_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if locked is None:
+        raise NotFound(_("Package was not found."))
+
+
+def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibility):
+    """Mark the live dataset pending after its pending row has been saved.
+
+    Nothing is written when approval status or visibility changed after this
+    request read them. Restoring the snapshot, or applying this request's
+    visibility, would overwrite that newer save or approval.
+    """
+    metadata_context = {
+        "ignore_auth": True,
+        "model": context.get("model") or model,
+        "session": context.get("session") or model.Session,
+        "user": context.get("user"),
+        "auth_user_obj": context.get("auth_user_obj"),
+    }
+    _lock_dataset_row(dataset_id)
+    current = tk.get_action("package_show")(metadata_context, {"id": dataset_id})
+    if (
+        current.get("approval_status") != snapshot.get("approval_status")
+        or current.get("visibility_type") != snapshot.get("visibility_type")
+    ):
+        model.Session.rollback()
+        return
+    logic.action.patch.package_patch(
+        metadata_context,
+        {
+            "id": dataset_id,
+            "approval_status": "pending",
+            "visibility_type": proposed_visibility,
+        },
+    )
+
+
 def package_patch(context: Context, data_dict: DataDict):
     validate_visibility(context, data_dict)
     context["for_update"] = True
@@ -299,61 +348,58 @@ def package_patch(context: Context, data_dict: DataDict):
     }
     _check_access("pending_dataset_update", context, pending_context_data)
 
-    previous_metadata = {
-        "id": dataset_id,
+    # The pending row is saved before any live metadata changes. A failed save
+    # then has nothing to undo, so it cannot write this snapshot back over a
+    # visibility or approval change that landed while the save was in progress.
+    snapshot = {
         "approval_status": dataset_details.get("approval_status"),
         "visibility_type": dataset_details.get("visibility_type"),
     }
-    patch_dataset = logic.action.patch.package_patch(
-        {"ignore_auth": True},
-        {
-            "id": dataset_id,
-            "approval_status": "pending",
-            "visibility_type": (
-                _pending_dataset.get("visibility_type")
-                if _pending_dataset.get("visibility_type")
-                else "draft"
-            ),
-        },
+    proposed_visibility = (
+        _pending_dataset.get("visibility_type")
+        if _pending_dataset.get("visibility_type")
+        else "draft"
     )
 
-    def _restore_live_metadata():
-        logic.action.patch.package_patch({"ignore_auth": True}, previous_metadata)
-
+    created = False
     try:
         pending_update = tk.get_action("pending_dataset_update")(
             context,
             pending_context_data,
         )
     except logic.NotFound:
-        try:
-            pending_update = tk.get_action("pending_dataset_create")(
-                context,
-                pending_context_data,
-            )
-        except Exception:
-            _restore_live_metadata()
-            raise
-        if (
-            _pending_dataset.get("visibility_type") != "private"
-            and _pending_dataset.get("visibility_type") != "draft"
-        ):
-            collab = tk.get_action("package_collaborator_list")(
-                {"ignore_auth": True}, {"id": patch_dataset["id"]}
-            )
-            send_group_notification(
-                context,
-                {
-                    "owner_org": patch_dataset.get("owner_org"),
-                    "creator_id": patch_dataset.get("creator_user_id"),
-                    "collaborator_id": collab,
-                    "dataset_id": patch_dataset["id"],
-                    "action": "pending_dataset",
-                },
-            )
-    except Exception:
-        _restore_live_metadata()
-        raise
+        pending_update = tk.get_action("pending_dataset_create")(
+            context,
+            pending_context_data,
+        )
+        created = True
+    _apply_pending_live_metadata(
+        context, dataset_id, snapshot, proposed_visibility
+    )
+    if created and (
+        _pending_dataset.get("visibility_type") != "private"
+        and _pending_dataset.get("visibility_type") != "draft"
+    ):
+        collab = tk.get_action("package_collaborator_list")(
+            {
+                "ignore_auth": True,
+                "model": context.get("model") or model,
+                "session": context.get("session") or model.Session,
+                "user": context.get("user"),
+                "auth_user_obj": context.get("auth_user_obj"),
+            },
+            {"id": dataset_details["id"]},
+        )
+        send_group_notification(
+            context,
+            {
+                "owner_org": dataset_details.get("owner_org"),
+                "creator_id": dataset_details.get("creator_user_id"),
+                "collaborator_id": collab,
+                "dataset_id": dataset_details["id"],
+                "action": "pending_dataset",
+            },
+        )
     return pending_update.get("package_data")
 
 def find_differences(original: Dict[str, Any], new: Dict[str, Any], path: str = "") -> List[Tuple[str, Any, Any]]:
@@ -512,6 +558,10 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
     old_pkg = tk.get_action("package_show")(context, {"id": name_or_id})
     if pkg is None:
         raise NotFound(_("Package was not found."))
+    # Same lock package_patch holds while it decides whether to change live
+    # visibility and approval status, so an approval cannot land between that
+    # check and its write.
+    _lock_dataset_row(pkg.id)
     context["package"] = pkg
 
     wri_validators.validate_approved_tags(context, data_dict)
