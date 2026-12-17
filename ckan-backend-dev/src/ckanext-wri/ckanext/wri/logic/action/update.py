@@ -231,6 +231,33 @@ def issue_delete(context: Context, data_dict: DataDict):
     return "Issue delete is deprecated"
 
 
+# Stored on the package, outside the dataset schema. Approval advances it even
+# when approval status and visibility are left unchanged, which is what lets a
+# pending edit tell that its row was consumed before the live metadata write.
+APPROVAL_REVISION_KEY = "approval_revision"
+
+
+def _approval_revision(package_id: str) -> int:
+    package = model.Package.get(package_id)
+    plugin_data = package.plugin_data if package is not None else None
+    if not plugin_data:
+        return 0
+    try:
+        return int(plugin_data.get(APPROVAL_REVISION_KEY) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _bump_approval_revision(package) -> None:
+    plugin_data = dict(package.plugin_data or {})
+    try:
+        current = int(plugin_data.get(APPROVAL_REVISION_KEY) or 0)
+    except (TypeError, ValueError):
+        current = 0
+    plugin_data[APPROVAL_REVISION_KEY] = current + 1
+    package.plugin_data = plugin_data
+
+
 def _lock_dataset_row(package_id: str) -> None:
     """Block other edits of this dataset until the current transaction ends.
 
@@ -251,9 +278,10 @@ def _lock_dataset_row(package_id: str) -> None:
 def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibility):
     """Mark the live dataset pending after its pending row has been saved.
 
-    Nothing is written when approval status or visibility changed after this
-    request read them. Restoring the snapshot, or applying this request's
-    visibility, would overwrite that newer save or approval.
+    Nothing is written when approval status, visibility, or the approval
+    revision changed after this request read them. An approval can apply the
+    pending row and leave the dataset approved with the same visibility; the
+    revision is what shows that the row was consumed.
     """
     metadata_context = {
         "ignore_auth": True,
@@ -267,6 +295,7 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     if (
         current.get("approval_status") != snapshot.get("approval_status")
         or current.get("visibility_type") != snapshot.get("visibility_type")
+        or _approval_revision(dataset_id) != snapshot.get("approval_revision")
     ):
         model.Session.rollback()
         return
@@ -354,6 +383,7 @@ def package_patch(context: Context, data_dict: DataDict):
     snapshot = {
         "approval_status": dataset_details.get("approval_status"),
         "visibility_type": dataset_details.get("visibility_type"),
+        "approval_revision": _approval_revision(dataset_id),
     }
     proposed_visibility = (
         _pending_dataset.get("visibility_type")
@@ -657,6 +687,13 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
         item.edit(pkg)
 
         item.after_dataset_update(context, data)
+
+    # Advance this after the package save. A later pending edit read the old
+    # value and must not mark the dataset pending once this approval commits,
+    # including when status and visibility stay the same. data_dict still has
+    # the field after validation moves it into extras.
+    if data_dict.get("approval_status") == "approved":
+        _bump_approval_revision(pkg)
 
     if not context.get("defer_commit"):
         model.repo.commit()

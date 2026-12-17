@@ -841,6 +841,111 @@ def test_package_patch_does_not_overwrite_visibility_changed_during_the_save(mai
     assert stored["package_data"]["title"] == "Concurrent title"
 
 
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_does_not_mark_pending_after_approval_consumes_the_row(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="public",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    dataset["approval_status"] = "approved"
+    dataset["visibility_type"] = "public"
+    _set_package_extra(dataset["id"], "approval_status", "approved")
+    _set_package_extra(dataset["id"], "visibility_type", "public")
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    original_update = PendingDatasets.update
+
+    def update_and_consume(package_id, package_data):
+        result = original_update(package_id, package_data)
+        # Approval applies the row and deletes it without changing the live
+        # status or visibility, then advances the revision those fields hide.
+        PendingDatasets.delete(package_id)
+        package = model.Package.get(package_id)
+        plugin_data = dict(package.plugin_data or {})
+        plugin_data["approval_revision"] = 1
+        package.plugin_data = plugin_data
+        model.repo.commit()
+        return result
+
+    with mock.patch.object(PendingDatasets, "update", update_and_consume):
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "owner_org": organization["id"],
+                "title": "Approved during save",
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "approved"
+    assert live["visibility_type"] == "public"
+    assert PendingDatasets.get(dataset["id"]) is None
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_approving_a_dataset_advances_its_approval_revision(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="public",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    dataset["approval_status"] = "approved"
+    get_action("old_package_update")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": sysadmin["name"],
+            "ignore_auth": True,
+        },
+        dataset,
+    )
+
+    package = model.Package.get(dataset["id"])
+    assert package.plugin_data["approval_revision"] == 1
+
+
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_pending_dataset_update_rejects_a_payload_for_a_different_dataset(mail_user):
