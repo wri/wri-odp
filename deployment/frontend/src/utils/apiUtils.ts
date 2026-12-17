@@ -2229,6 +2229,18 @@ export async function approvePendingDataset(datasetId: string, session: Session)
 
     // fix datastore not working for initial csv
     const initialdataset = await getOneDataset(datasetId, session);
+    // old_package_update writes whatever id is in this body. A legacy pending
+    // row, or one created directly, can name a different dataset. Reject that
+    // before layers are created, and approve the dataset that was reviewed.
+    const payloadId = submittedDataset.id;
+    const targetsReviewedDataset =
+        payloadId === initialdataset.id ||
+        payloadId === initialdataset.name ||
+        payloadId === datasetId;
+    if (!payloadId || !targetsReviewedDataset) {
+        throw Error('package_data id must match the dataset being updated');
+    }
+    submittedDataset.id = initialdataset.id;
     const InitialresourcesWithoutLayer = initialdataset.resources.filter(
         (r) => !r.layerObj && !r.layerObjRaw
     );
