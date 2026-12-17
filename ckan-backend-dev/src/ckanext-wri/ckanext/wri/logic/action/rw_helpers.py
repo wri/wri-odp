@@ -120,7 +120,7 @@ def delete_layer_rw(resource):
     headers = {
         "Authorization": f"Bearer {config.get('ckanext.wri.rw_api_key')}",
     }
-    requests.delete(url, headers=headers)
+    requests.delete(url, headers=headers).raise_for_status()
 
 
 def delete_dataset_rw(rw_id):
@@ -131,4 +131,4 @@ def delete_dataset_rw(rw_id):
     }
     requests.delete(
         f"https://api.resourcewatch.org/v1/dataset/{rw_id}", headers=headers
-    )
+    ).raise_for_status()

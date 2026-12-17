@@ -2191,6 +2191,30 @@ def _failing_package_update(dataset_id, commit_revision):
     return failing_get_action
 
 
+def test_resource_watch_delete_reports_an_http_error():
+    import requests
+    from ckanext.wri.logic.action.rw_helpers import (
+        delete_dataset_rw,
+        delete_layer_rw,
+    )
+
+    response = mock.Mock()
+    response.raise_for_status.side_effect = requests.HTTPError("cleanup failed")
+    with mock.patch(
+        "ckanext.wri.logic.action.rw_helpers.requests.delete",
+        return_value=response,
+    ) as delete:
+        with pytest.raises(requests.HTTPError):
+            delete_layer_rw(
+                {"url": "https://api.resourcewatch.org/v1/dataset/rw/layer/1"}
+            )
+        with pytest.raises(requests.HTTPError):
+            delete_dataset_rw("rw")
+    assert delete.call_count == 2
+    delete_layer_rw({})
+    delete_dataset_rw("")
+
+
 @mock.patch("ckanext.wri.logic.action.update.delete_layer_rw")
 @mock.patch("ckanext.wri.logic.action.update.create_layer_rw")
 @mock.patch("ckan.plugins.toolkit.mail_user")
