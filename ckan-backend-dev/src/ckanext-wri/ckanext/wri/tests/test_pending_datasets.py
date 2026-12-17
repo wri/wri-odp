@@ -2313,6 +2313,112 @@ def test_reserve_pending_approval_rejects_a_revision_that_already_changed(mail_u
     assert stored["package_data"]["title"] == "Saved before approval"
 
 
+def _expire_approval_reservation(package_id):
+    package = model.Package.get(package_id)
+    plugin_data = dict(package.plugin_data or {})
+    reservation = dict(plugin_data["approval_reservation"])
+    reservation["expires_at"] = "2000-01-01T00:00:00"
+    plugin_data["approval_reservation"] = reservation
+    package.plugin_data = plugin_data
+    model.repo.commit()
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_an_expired_approval_cannot_consume_a_row_another_approval_reserved(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    get_action("pending_dataset_create")(
+        context, {"package_id": dataset["id"], "package_data": dataset}
+    )
+    shown = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    first = get_action("reserve_pending_approval")(
+        context,
+        {
+            "dataset_id": dataset["id"],
+            "pending_last_modified": shown["last_modified"],
+            "pending_row_present": True,
+        },
+    )
+    _expire_approval_reservation(dataset["id"])
+    second = get_action("reserve_pending_approval")(
+        context,
+        {
+            "dataset_id": dataset["id"],
+            "pending_last_modified": shown["last_modified"],
+            "pending_row_present": True,
+        },
+    )
+    assert second["token"] != first["token"]
+
+    stale = dict(dataset)
+    stale["advance_approval_revision"] = True
+    stale["pending_row_present"] = True
+    stale["pending_last_modified"] = shown["last_modified"]
+    stale["approval_reservation_token"] = first["token"]
+    stale["approval_status"] = "approved"
+    stale["title"] = "Applied by the expired approval"
+    with pytest.raises(ValidationError) as excinfo:
+        get_action("old_package_update")(context, stale)
+    assert "no longer holds" in str(excinfo.value)
+
+    live = get_action("package_show")(context, {"id": dataset["id"]})
+    assert live["title"] == "My dataset"
+    stored = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "My dataset"
+    edited = dict(dataset)
+    edited["title"] = "Saved while the second approval holds the row"
+    with pytest.raises(ValidationError) as still_held:
+        get_action("pending_dataset_update")(
+            context, {"package_id": dataset["id"], "package_data": edited}
+        )
+    assert "being approved" in str(still_held.value)
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_an_expired_reservation_is_renewed_when_this_approval_still_owns_it(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    get_action("pending_dataset_create")(
+        context, {"package_id": dataset["id"], "package_data": dataset}
+    )
+    shown = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    reserved = get_action("reserve_pending_approval")(
+        context,
+        {
+            "dataset_id": dataset["id"],
+            "pending_last_modified": shown["last_modified"],
+            "pending_row_present": True,
+        },
+    )
+    _expire_approval_reservation(dataset["id"])
+
+    approved = dict(dataset)
+    approved["advance_approval_revision"] = True
+    approved["pending_row_present"] = True
+    approved["pending_last_modified"] = shown["last_modified"]
+    approved["approval_reservation_token"] = reserved["token"]
+    approved["approval_status"] = "approved"
+    approved["title"] = "Approved after the lease expired"
+    get_action("old_package_update")(context, approved)
+
+    live = get_action("package_show")(context, {"id": dataset["id"]})
+    assert live["title"] == "Approved after the lease expired"
+    assert PendingDatasets.get(dataset["id"]) is None
+    assert _approval_revision(dataset["id"]) == 1
+
+
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_approval_does_not_apply_or_delete_a_pending_edit_saved_after_the_read(mail_user):

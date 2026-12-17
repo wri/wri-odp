@@ -409,6 +409,36 @@ def _reserve_pending_approval(package_id: str, row_was_present, last_modified) -
     return token
 
 
+def _require_owned_approval_reservation(package_id: str, token: str) -> None:
+    """Reject an approval that no longer owns the reservation, and renew its lease.
+
+    The package row lock is already held. Resource Watch calls can outlast
+    the lease. An expired lease is renewed when this token is still the one
+    stored. A lease another approval has replaced does not match, so this
+    attempt cannot consume the pending row while that approval changes layers.
+    """
+    model.Session.expire_all()
+    package = model.Package.get(package_id)
+    plugin_data = dict(package.plugin_data or {}) if package is not None else {}
+    reservation = plugin_data.get(APPROVAL_RESERVATION_KEY)
+    owner = reservation.get("token") if isinstance(reservation, dict) else None
+    if package is None or owner != token:
+        model.Session.rollback()
+        raise tk.ValidationError(
+            _(
+                "This approval no longer holds the dataset. "
+                "Approve it again."
+            )
+        )
+    renewed = dict(reservation)
+    renewed["expires_at"] = (
+        datetime.datetime.utcnow()
+        + datetime.timedelta(seconds=APPROVAL_RESERVATION_SECONDS)
+    ).isoformat()
+    plugin_data[APPROVAL_RESERVATION_KEY] = renewed
+    package.plugin_data = plugin_data
+
+
 def _clear_approval_reservation(package_id: str, token: str) -> None:
     """Drop the reservation when this attempt owns it.
 
@@ -1288,6 +1318,12 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
     # check and its write.
     _lock_dataset_row(pkg.id)
     context["package"] = pkg
+    if (
+        advance_approval_revision
+        and isinstance(reservation_token, str)
+        and reservation_token
+    ):
+        _require_owned_approval_reservation(pkg.id, reservation_token)
     # The row approval read has to still be the one about to be applied.
     # A save in between changed last_modified; applying this payload and
     # deleting the row would drop that save after it had already succeeded.
