@@ -236,6 +236,10 @@ def issue_delete(context: Context, data_dict: DataDict):
 # pending edit tell that its row was consumed before the live metadata write.
 APPROVAL_REVISION_KEY = "approval_revision"
 
+# Set on an approval call. The dataset's own approval_status is not this
+# signal: resource_update forwards the live dataset, which is already approved.
+ADVANCE_APPROVAL_REVISION_KEY = "advance_approval_revision"
+
 
 def _approval_revision(package_id: str) -> int:
     package = model.Package.get(package_id)
@@ -256,6 +260,23 @@ def _bump_approval_revision(package) -> None:
         current = 0
     plugin_data[APPROVAL_REVISION_KEY] = current + 1
     package.plugin_data = plugin_data
+
+
+def _consume_approval_revision_marker(context: Context, data_dict: DataDict) -> bool:
+    """Whether this write is an approval, then drop the marker.
+
+    resource_update and resource_create load the live dataset and pass it to
+    old_package_update. That dataset is already approved, so approval_status
+    cannot mean this call approved it. A resource edit that advanced the
+    revision would make a concurrent pending save look already consumed, and
+    the saved edit would stay out of the approval queue.
+
+    The marker is not a package field. It is removed before validation so a
+    later package_show cannot hand it back to the next resource edit.
+    """
+    from_context = context.pop(ADVANCE_APPROVAL_REVISION_KEY, None) is True
+    from_payload = data_dict.pop(ADVANCE_APPROVAL_REVISION_KEY, None) is True
+    return from_context or from_payload
 
 
 def _lock_dataset_row(package_id: str) -> None:
@@ -612,6 +633,9 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
 
     """
     context["for_update"] = True
+    # Read this before package_show. Showing a dataset with applications
+    # clears other context flags, and validation must not store the marker.
+    advance_approval_revision = _consume_approval_revision_marker(context, data_dict)
     model = context["model"]
     name_or_id = data_dict.get("id") or data_dict.get("name")
     if name_or_id is None:
@@ -723,9 +747,8 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
 
     # Advance this after the package save. A later pending edit read the old
     # value and must not mark the dataset pending once this approval commits,
-    # including when status and visibility stay the same. data_dict still has
-    # the field after validation moves it into extras.
-    if data_dict.get("approval_status") == "approved":
+    # including when status and visibility stay the same.
+    if advance_approval_revision:
         _bump_approval_revision(pkg)
 
     if not context.get("defer_commit"):
@@ -845,6 +868,10 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
     pending_dataset["approval_status"] = "approved"
     pending_dataset["draft"] = False
     pending_dataset["is_approved"] = True
+    # approval_status is already "approved" on a dataset that is being
+    # approved again. This marker is what distinguishes that call from a
+    # resource edit, which forwards the same status.
+    pending_dataset[ADVANCE_APPROVAL_REVISION_KEY] = True
 
     initial_dataset = tk.get_action("package_show")(context, {"id": dataset_id})
     initial_resources_without_layer = [
@@ -929,7 +956,12 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
     try:
         pending_dataset = stringify_actor_objects(pending_dataset)
         dataset = tk.get_action("package_update")(
-            {"ignore_auth": True, "for_approval": True}, pending_dataset
+            {
+                "ignore_auth": True,
+                "for_approval": True,
+                ADVANCE_APPROVAL_REVISION_KEY: True,
+            },
+            pending_dataset,
         )
     except Exception as err:
         raise err

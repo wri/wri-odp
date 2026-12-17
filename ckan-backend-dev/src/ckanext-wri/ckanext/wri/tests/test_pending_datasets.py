@@ -963,17 +963,19 @@ def test_package_patch_does_not_mark_pending_after_approval_consumes_the_row(mai
     assert PendingDatasets.get(dataset["id"]) is None
 
 
-@mock.patch("ckan.plugins.toolkit.mail_user")
-@pytest.mark.usefixtures("with_plugins", "test_request_context")
-def test_approving_a_dataset_advances_its_approval_revision(mail_user):
-    sysadmin = factories.Sysadmin()
-    organization = factories.Organization()
+def _approval_revision(package_id):
+    package = model.Package.get(package_id)
+    plugin_data = package.plugin_data or {}
+    return plugin_data.get("approval_revision", 0)
+
+
+def _approved_dataset(organization_id):
     dataset = factories.Dataset(
         private=False,
         rw_dataset=True,
         title="My dataset",
         wri_data=False,
-        owner_org=organization["id"],
+        owner_org=organization_id,
         visibility_type="public",
         technical_notes="http://example.com/technical_notes.pdf",
         connectorType="rest",
@@ -983,18 +985,145 @@ def test_approving_a_dataset_advances_its_approval_revision(mail_user):
         maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
     )
     dataset["approval_status"] = "approved"
+    dataset["visibility_type"] = "public"
+    _set_package_extra(dataset["id"], "approval_status", "approved")
+    _set_package_extra(dataset["id"], "visibility_type", "public")
+    return dataset
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_approving_a_dataset_advances_its_approval_revision(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": sysadmin["name"],
+        "ignore_auth": True,
+    }
+
+    # The live dataset is already approved. Saving it is not an approval.
+    get_action("old_package_update")(context, dict(dataset))
+    assert _approval_revision(dataset["id"]) == 0
+
+    approved = dict(dataset)
+    approved["advance_approval_revision"] = True
+    get_action("old_package_update")(context, approved)
+
+    assert _approval_revision(dataset["id"]) == 1
+    shown = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert "advance_approval_revision" not in shown
+    assert all(
+        extra.get("key") != "advance_approval_revision"
+        for extra in shown.get("extras") or []
+    )
+
     get_action("old_package_update")(
+        {**context, "advance_approval_revision": True},
+        dict(dataset),
+    )
+    assert _approval_revision(dataset["id"]) == 2
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_resource_update_does_not_advance_approval_revision(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    resource = factories.Resource(
+        package_id=dataset["id"],
+        name="Forest cover",
+        url="https://example.com/data.csv",
+        format="CSV",
+    )
+    assert _approval_revision(dataset["id"]) == 0
+
+    payload = dict(resource)
+    payload["name"] = "Forest cover revised"
+    get_action("resource_update")(
         {
             "model": model,
             "session": model.Session,
             "user": sysadmin["name"],
             "ignore_auth": True,
         },
-        dataset,
+        payload,
     )
 
-    package = model.Package.get(dataset["id"])
-    assert package.plugin_data["approval_revision"] == 1
+    assert _approval_revision(dataset["id"]) == 0
+    shown = get_action("resource_show")({"ignore_auth": True}, {"id": resource["id"]})
+    assert shown["name"] == "Forest cover revised"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_stays_pending_when_a_resource_edit_lands_during_the_save(mail_user):
+    editor = factories.User()
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = _approved_dataset(organization["id"])
+    resource = factories.Resource(
+        package_id=dataset["id"],
+        name="Forest cover",
+        url="https://example.com/data.csv",
+        format="CSV",
+    )
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    original_update = PendingDatasets.update
+
+    def update_and_edit_resource(package_id, package_data):
+        result = original_update(package_id, package_data)
+        # resource_update forwards the live approved dataset. That write must
+        # not advance the revision this save is about to compare.
+        payload = dict(resource)
+        payload["name"] = "Edited during save"
+        get_action("resource_update")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": sysadmin["name"],
+                "ignore_auth": True,
+            },
+            payload,
+        )
+        return result
+
+    with mock.patch.object(PendingDatasets, "update", update_and_edit_resource):
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "owner_org": organization["id"],
+                "title": "Patched during resource edit",
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "pending"
+    assert live["visibility_type"] == "public"
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "Patched during resource edit"
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
