@@ -233,7 +233,19 @@ def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
     visibility = package.extras.get("visibility_type") if package.extras is not None else None
     if isinstance(visibility, str) and visibility:
         auth_dict["visibility_type"] = visibility
-    tk.check_access("package_update", dict(context, package=package), auth_dict)
+    # _package_update returns before _check_group_auth for the dataset creator
+    # and for an editor collaborator. Approval applies this payload with auth
+    # ignored, so the merged groups have to be checked again once dataset
+    # authorization has succeeded. The package lets groups the dataset already
+    # has through, and stays out of the caller's context.
+    auth_context = dict(context, package=package)
+    tk.check_access("package_update", auth_context, auth_dict)
+    if not _check_group_auth(auth_context, auth_dict):
+        return {
+            "success": False,
+            "msg": tk._("User %s not authorized to edit these groups")
+            % str(context.get("user")),
+        }
     return {"success": True}
 
 def pending_dataset_delete(context: Context, data_dict: DataDict) -> AuthResult:

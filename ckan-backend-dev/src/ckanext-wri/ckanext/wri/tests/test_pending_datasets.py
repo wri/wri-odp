@@ -850,6 +850,107 @@ def test_pending_dataset_update_follows_package_update_for_a_public_collaborator
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.ckan_config("ckan.auth.allow_dataset_collaborators", True)
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_checks_groups_for_a_creator_and_collaborator(mail_user):
+    sysadmin = factories.Sysadmin()
+    creator = factories.User()
+    collaborator = factories.User()
+    organization = factories.Organization()
+    allowed_topic = factories.Group(
+        users=[{"name": creator["name"], "capacity": "member"}]
+    )
+    foreign_group = factories.Group()
+    dataset = factories.Dataset(
+        private=True,
+        rw_dataset=True,
+        title="Private dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="private",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    created = model.Package.get(dataset["id"])
+    created.creator_user_id = creator["id"]
+    model.repo.commit()
+    _set_package_extra(dataset["id"], "visibility_type", "private")
+
+    sysadmin_context = {
+        "model": model,
+        "session": model.Session,
+        "user": sysadmin["name"],
+        "ignore_auth": True,
+    }
+    get_action("package_collaborator_create")(
+        sysadmin_context,
+        {
+            "id": dataset["id"],
+            "user_id": collaborator["id"],
+            "capacity": "editor",
+        },
+    )
+    get_action("pending_dataset_create")(
+        sysadmin_context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+
+    creator_context = {
+        "model": model,
+        "session": model.Session,
+        "user": creator["name"],
+    }
+    updated = dict(dataset)
+    updated["title"] = "Creator title"
+    updated["groups"] = [{"id": allowed_topic["id"], "name": allowed_topic["name"]}]
+    result = get_action("pending_dataset_update")(
+        creator_context,
+        {"package_id": dataset["id"], "package_data": updated},
+    )
+    assert result["package_data"]["title"] == "Creator title"
+
+    # Neither role has update_dataset on the organization, so package_update
+    # returns from its creator or collaborator fallback without a group check.
+    updated["groups"] = [{"id": foreign_group["id"], "name": foreign_group["name"]}]
+    with pytest.raises(NotAuthorized):
+        get_action("pending_dataset_update")(
+            creator_context,
+            {"package_id": dataset["id"], "package_data": updated},
+        )
+
+    collaborator_context = {
+        "model": model,
+        "session": model.Session,
+        "user": collaborator["name"],
+    }
+    updated["title"] = "Collaborator title"
+    updated["groups"] = []
+    result = get_action("pending_dataset_update")(
+        collaborator_context,
+        {"package_id": dataset["id"], "package_data": updated},
+    )
+    assert result["package_data"]["title"] == "Collaborator title"
+
+    updated["applications"] = [{"id": foreign_group["id"], "name": foreign_group["name"]}]
+    with pytest.raises(NotAuthorized):
+        get_action("pending_dataset_update")(
+            collaborator_context,
+            {"package_id": dataset["id"], "package_data": updated},
+        )
+
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "Collaborator title"
+    stored_group_ids = [group.get("id") for group in stored["package_data"].get("groups") or []]
+    assert foreign_group["id"] not in stored_group_ids
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures(
     "with_plugins", "test_request_context"
 )
