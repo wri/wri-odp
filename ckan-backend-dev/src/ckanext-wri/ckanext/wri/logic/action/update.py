@@ -250,6 +250,13 @@ def issue_delete(context: Context, data_dict: DataDict):
 # pending edit tell that its row was consumed before the live metadata write.
 APPROVAL_REVISION_KEY = "approval_revision"
 
+# Visibility last written by a pending save. A later direct edit changes the
+# live extra without updating this, which is how the two are told apart.
+# Comparing the live value with the pending row cannot: a private save can
+# replace a public pending row after that public save already wrote the live
+# extra.
+PENDING_APPLIED_VISIBILITY_KEY = "pending_applied_visibility"
+
 # Set on an approval call. The dataset's own approval_status is not this
 # signal: resource_update forwards the live dataset, which is already approved.
 ADVANCE_APPROVAL_REVISION_KEY = "advance_approval_revision"
@@ -270,6 +277,26 @@ def _approval_revision(package_id: str) -> int:
         return int(plugin_data.get(APPROVAL_REVISION_KEY) or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _pending_applied_visibility(package_id: str):
+    package = model.Package.get(package_id)
+    plugin_data = package.plugin_data if package is not None else None
+    if not plugin_data:
+        return None
+    value = plugin_data.get(PENDING_APPLIED_VISIBILITY_KEY)
+    if not value:
+        return None
+    return _visibility_value(value)
+
+
+def _set_pending_applied_visibility(package_id: str, visibility: str) -> None:
+    package = model.Package.get(package_id)
+    if package is None:
+        return
+    plugin_data = dict(package.plugin_data or {})
+    plugin_data[PENDING_APPLIED_VISIBILITY_KEY] = visibility
+    package.plugin_data = plugin_data
 
 
 def _bump_approval_revision(package) -> None:
@@ -646,7 +673,9 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     Writing the row's visibility would undo it. The row is updated to the
     live value so a later approval does not undo it either. A competing
     pending save replaces the row with a different visibility, and that one
-    is applied.
+    is applied. The visibility a pending save last wrote is stored on the
+    package. Live visibility that still matches it came from that save, not
+    from a direct write.
 
     Only those two extras change. A full package_update would revalidate fields
     that package_show does not return, and it would rewrite the rest of the
@@ -700,14 +729,17 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
         model.Session.rollback()
         raise
     visibility = stored_visibility
-    # The pending row still has the visibility this request saved. Live
-    # visibility moved while the dataset stayed pending, so the move was a
-    # direct write rather than a later pending save.
+    applied_visibility = _pending_applied_visibility(dataset_id)
+    # The pending row still has the visibility this request saved, and the
+    # live value is not the one a pending save wrote. A direct edit changed
+    # it. A pending save that already published a different visibility matches
+    # applied_visibility and must not be copied back over this payload.
     if (
         visibility_changed
         and current.get("approval_status") == "pending"
         and stored_visibility == proposed
         and live_visibility != stored_visibility
+        and applied_visibility != live_visibility
     ):
         try:
             visibility = _require_visibility_choice(live_visibility)
@@ -715,6 +747,7 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
             model.Session.rollback()
             raise
         _set_pending_visibility(dataset_id, visibility)
+    _set_pending_applied_visibility(dataset_id, visibility)
     _set_package_extra_value(dataset_id, "approval_status", "pending")
     _set_package_extra_value(dataset_id, "visibility_type", visibility)
     model.Session.flush()

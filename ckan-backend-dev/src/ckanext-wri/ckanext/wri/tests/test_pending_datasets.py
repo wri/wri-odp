@@ -1733,6 +1733,134 @@ def test_package_patch_keeps_a_direct_visibility_change_while_pending(mail_user)
     assert stored["package_data"]["visibility_type"] == "private"
 
 
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_keeps_an_explicit_private_save_after_a_public_pending_save(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = _approved_dataset(organization["id"])
+    _set_package_extra(dataset["id"], "visibility_type", "private")
+    dataset["visibility_type"] = "private"
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    original_update = PendingDatasets.update
+
+    def update_after_public_pending_save(package_id, package_data):
+        result = original_update(package_id, package_data)
+        # B already finished a public pending save: the live extra and the
+        # visibility that save recorded are both public.
+        _set_package_extra(package_id, "approval_status", "pending")
+        _set_package_extra(package_id, "visibility_type", "public")
+        package = model.Package.get(package_id)
+        plugin_data = dict(package.plugin_data or {})
+        plugin_data["pending_applied_visibility"] = "public"
+        package.plugin_data = plugin_data
+        model.repo.commit()
+        return result
+
+    with mock.patch.object(PendingDatasets, "update", update_after_public_pending_save):
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "owner_org": organization["id"],
+                "title": "Keep it private",
+                "visibility_type": "private",
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "pending"
+    assert live["visibility_type"] == "private"
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["visibility_type"] == "private"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_keeps_a_direct_visibility_change_after_a_pending_save(mail_user):
+    editor = factories.User()
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = _approved_dataset(organization["id"])
+    _set_package_extra(dataset["id"], "approval_status", "pending")
+    dataset["approval_status"] = "pending"
+    package = model.Package.get(dataset["id"])
+    plugin_data = dict(package.plugin_data or {})
+    plugin_data["pending_applied_visibility"] = "public"
+    package.plugin_data = plugin_data
+    model.repo.commit()
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    original_update = PendingDatasets.update
+
+    def update_and_make_private(package_id, package_data):
+        result = original_update(package_id, package_data)
+        get_action("old_package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": sysadmin["name"],
+                "ignore_auth": True,
+            },
+            {"id": package_id, "visibility_type": "private"},
+        )
+        package = model.Package.get(package_id)
+        assert (package.plugin_data or {}).get("pending_applied_visibility") == "public"
+        return result
+
+    with mock.patch.object(PendingDatasets, "update", update_and_make_private):
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "owner_org": organization["id"],
+                "title": "Still editing",
+                "visibility_type": "public",
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "pending"
+    assert live["visibility_type"] == "private"
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["visibility_type"] == "private"
+
+
 def _approval_context(user_name):
     return {
         "model": model,
