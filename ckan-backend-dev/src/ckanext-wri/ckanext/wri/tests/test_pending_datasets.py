@@ -474,6 +474,12 @@ def test_pending_dataset_update_allows_a_group_the_editor_can_manage(mail_user):
 
     assert result["package_data"]["title"] == "Grouped title"
     assert topic["id"] in [group.get("id") for group in result["package_data"]["groups"]]
+    shown = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    shown_groups = shown["package_data"]["groups"]
+    assert topic["id"] in [group.get("id") for group in shown_groups]
+    assert topic["name"] in [group.get("name") for group in shown_groups]
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
