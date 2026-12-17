@@ -449,8 +449,14 @@ def dataset_cross_fields(context: Context, data_dict: dict):
     except Invalid as e:
         raise tk.ValidationError({"maintainers": str(e)})
 
-    # RW dataset rules
-    if data_dict.get("rw_dataset"):
+    # RW dataset rules. connectorType, provider, connectorUrl and tableName are
+    # not dataset schema fields: package_show does not return them, and a later
+    # approval or pending-status write must still be able to save the package.
+    # Enforce the rule for a new dataset and whenever the caller sent one.
+    connector_keys = ("connectorType", "provider", "connectorUrl", "tableName")
+    if data_dict.get("rw_dataset") and (
+        not data_dict.get("id") or any(key in data_dict for key in connector_keys)
+    ):
         connector_type = data_dict.get("connectorType")
         provider = data_dict.get("provider")
         connector_url = data_dict.get("connectorUrl")
