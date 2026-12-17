@@ -313,6 +313,13 @@ def package_patch(context: Context, data_dict: DataDict):
     validate_visibility(context, data_dict)
     context["for_update"] = True
     dataset_id = data_dict.get("id")
+    # package_patch accepts a name, but the pending row and the metadata lock
+    # are both keyed by the package UUID.
+    if isinstance(dataset_id, str) and dataset_id:
+        package = (context.get("model") or model).Package.get(dataset_id)
+        if package is not None:
+            dataset_id = package.id
+            data_dict["id"] = package.id
 
     try:
         wri_validators.dataset_cross_fields(context, data_dict)

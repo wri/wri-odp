@@ -765,6 +765,57 @@ def test_package_patch_does_not_change_live_metadata_when_pending_update_is_deni
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_by_name_locks_and_stores_the_package_uuid(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="public",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    _set_package_extra(dataset["id"], "approval_status", "approved")
+    _set_package_extra(dataset["id"], "visibility_type", "public")
+
+    get_action("package_patch")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+        },
+        {
+            "id": dataset["name"],
+            "owner_org": organization["id"],
+            "title": "Named patch",
+            "technical_notes": dataset["technical_notes"],
+            "maintainers": dataset["maintainers"],
+            "visibility_type": "public",
+        },
+    )
+
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "pending"
+    assert live["visibility_type"] == "public"
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    assert stored["package_id"] == dataset["id"]
+    assert stored["package_data"]["title"] == "Named patch"
+    assert PendingDatasets.get(dataset["name"]) is None
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_package_patch_does_not_overwrite_visibility_changed_during_the_save(mail_user):
     editor = factories.User()
     organization = factories.Organization(
