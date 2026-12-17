@@ -1126,6 +1126,9 @@ def test_package_patch_rejects_an_unknown_visibility_without_changing_the_datase
         users=[{"name": editor["name"], "capacity": "editor"}]
     )
     dataset = _approved_dataset(organization["id"])
+    # Creating a public dataset leaves its pending row behind. This test is
+    # about the rejected patch, so that row has to be gone first.
+    PendingDatasets.delete(dataset["id"])
 
     with pytest.raises(ValidationError) as excinfo:
         get_action("package_patch")(
@@ -1149,6 +1152,104 @@ def test_package_patch_rejects_an_unknown_visibility_without_changing_the_datase
     assert live["approval_status"] == "approved"
     assert live["visibility_type"] == "public"
     assert PendingDatasets.get(dataset["id"]) is None
+
+
+def _dataset_on_private_organization():
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    # The private-organization rule reads this extra. organization_patch skips
+    # the scheming validators that would store it, and the test schema does
+    # not load the organization schema that copies it onto organization_show.
+    model.Session.add(
+        model.GroupExtra(
+            group_id=organization["id"],
+            key="visibility",
+            value="private",
+        )
+    )
+    model.repo.commit()
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="private",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    PendingDatasets.delete(dataset["id"])
+    return editor, organization, dataset
+
+
+def _assert_private_dataset_was_not_published(dataset):
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["title"] == "My dataset"
+    assert live["visibility_type"] == "private"
+    assert live["approval_status"] != "pending"
+    assert PendingDatasets.get(dataset["id"]) is None
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_rejects_a_public_visibility_object_on_a_private_organization(
+    mail_user,
+):
+    editor, organization, dataset = _dataset_on_private_organization()
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "owner_org": organization["id"],
+                "title": "Now public",
+                "visibility_type": {"value": "public"},
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    assert "private visibility" in str(excinfo.value.error_dict)
+    _assert_private_dataset_was_not_published(dataset)
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_rejects_public_visibility_when_the_organization_is_sent_as_team(
+    mail_user,
+):
+    editor, organization, dataset = _dataset_on_private_organization()
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "team": organization["id"],
+                "title": "Now public",
+                "visibility_type": "public",
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    assert "private visibility" in str(excinfo.value.error_dict)
+    _assert_private_dataset_was_not_published(dataset)
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")

@@ -632,10 +632,45 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     _index_committed_visibility(dataset_id, metadata_context)
 
 
+def _organization_visibility(owner_org):
+    """Visibility stored on the organization, or public when it was never set."""
+    extra = (
+        model.Session.query(model.GroupExtra)
+        .filter_by(group_id=owner_org, key="visibility", state="active")
+        .first()
+    )
+    if extra is None or not extra.value:
+        return "public"
+    return extra.value
+
+
+def _reject_public_dataset_on_private_organization(package, visibility):
+    """A private organization cannot hold a public or internal dataset.
+
+    The organization is the one stored on the package. A patch can name that
+    same organization as team instead of owner_org, and the private-organization
+    rule used to look only at owner_org, so team skipped it. The visibility
+    written here is applied to the live dataset immediately.
+    """
+    if visibility not in ("public", "internal"):
+        return
+    owner_org = getattr(package, "owner_org", None) if package is not None else None
+    if not owner_org:
+        return
+    if _organization_visibility(owner_org) == "private":
+        raise tk.ValidationError(
+            {
+                "message": _(
+                    "Organization has private visibility and cannot create public Datasets"
+                )
+            }
+        )
+
+
 def package_patch(context: Context, data_dict: DataDict):
-    validate_visibility(context, data_dict)
     context["for_update"] = True
     dataset_id = data_dict.get("id")
+    package = None
     # package_patch accepts a name, but the pending row and the metadata lock
     # are both keyed by the package UUID.
     if isinstance(dataset_id, str) and dataset_id:
@@ -643,6 +678,19 @@ def package_patch(context: Context, data_dict: DataDict):
         if package is not None:
             dataset_id = package.id
             data_dict["id"] = package.id
+
+    # Normalize before the private-organization rule. A dict such as
+    # {"value": "public"} is not in the raw allow-list, so that rule skipped
+    # it and this action then stored public and wrote it onto the live dataset.
+    if "visibility_type" in data_dict:
+        data_dict["visibility_type"] = _require_visibility_choice(
+            data_dict["visibility_type"]
+        )
+        _reject_public_dataset_on_private_organization(
+            package, data_dict["visibility_type"]
+        )
+
+    validate_visibility(context, data_dict)
 
     try:
         wri_validators.dataset_cross_fields(context, data_dict)
