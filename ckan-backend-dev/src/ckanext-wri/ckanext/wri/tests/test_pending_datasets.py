@@ -1221,6 +1221,70 @@ def test_package_patch_does_not_mark_pending_after_approval_consumes_the_row(mai
     assert PendingDatasets.get(dataset["id"]) is None
 
 
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_keeps_visibility_from_a_private_save_it_read_too_early(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = _approved_dataset(organization["id"])
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    from ckanext.wri.logic.action import update as dataset_update
+
+    original_lock = dataset_update._lock_dataset_row
+    saved = {"done": False}
+
+    def lock_after_private_save(package_id):
+        # The private save commits before this request re-reads the pending
+        # row. This patch does not send visibility_type.
+        if package_id == dataset["id"] and not saved["done"]:
+            saved["done"] = True
+            current = PendingDatasets.get(package_id)
+            payload = dict(current["package_data"])
+            payload["visibility_type"] = "private"
+            payload["title"] = "Private save"
+            PendingDatasets.update(package_id, payload)
+            _set_package_extra(package_id, "approval_status", "pending")
+            _set_package_extra(package_id, "visibility_type", "private")
+        return original_lock(package_id)
+
+    with mock.patch.object(
+        dataset_update, "_lock_dataset_row", lock_after_private_save
+    ):
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "owner_org": organization["id"],
+                "title": "Public edit",
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "pending"
+    assert live["visibility_type"] == "private"
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "Public edit"
+    assert stored["package_data"]["visibility_type"] == "private"
+
+
 def _approval_revision(package_id):
     package = model.Package.get(package_id)
     plugin_data = package.plugin_data or {}

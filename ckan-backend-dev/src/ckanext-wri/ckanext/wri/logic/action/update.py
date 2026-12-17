@@ -380,7 +380,8 @@ def _stored_pending_package_data(dataset_id):
     """Read the pending row on the caller's transaction.
 
     PendingDatasets.get commits and closes its session, which would drop the
-    package-row lock held around this metadata update.
+    package-row lock held around this metadata update. The dict is a copy so
+    merging a patch cannot write through to the row before the save.
     """
     pending = (
         model.Session.query(PendingDatasets)
@@ -390,7 +391,7 @@ def _stored_pending_package_data(dataset_id):
     if pending is None:
         return None
     if isinstance(pending.package_data, dict):
-        return pending.package_data
+        return dict(pending.package_data)
     return {}
 
 
@@ -530,27 +531,15 @@ def package_patch(context: Context, data_dict: DataDict):
     except Exception as e:
         raise tk.ValidationError(str(e))
     
-    try:
-        pending_dataset_dict = tk.get_action("pending_dataset_show")(
-            context, {"package_id": dataset_id}
-        )["package_data"]
-    except:
-        pending_dataset_dict = None
-
-    if pending_dataset_dict:
-        pending_dataset = pending_dataset_dict
-    else:
-        # Fetch dataset from package_show
-        try:
-            dataset_dict = tk.get_action("package_show")(context, {"id": dataset_id})
-        except Exception as err:
-            raise err
-        if dataset_dict:
-            pending_dataset = dataset_dict
-
+    # What this request observed. The pending row is re-read under the lock
+    # below, so this snapshot is not the document that gets saved.
     dataset_details = tk.get_action("package_show")(context, {"id": dataset_id})
+    snapshot = {
+        "approval_status": dataset_details.get("approval_status"),
+        "visibility_type": dataset_details.get("visibility_type"),
+        "approval_revision": _approval_revision(dataset_id),
+    }
 
-    rw_id = data_dict.get("rw_id", None)
     org = None
     if data_dict.get("owner_org"):
         org = tk.get_action("organization_show")(
@@ -568,38 +557,46 @@ def package_patch(context: Context, data_dict: DataDict):
             "state": org.get("state"),
             "type": org.get("type"),
         }
-        pending_dataset["organization"] = org
     data_dict["is_pending"] = True
     data_dict["is_approved"] = False
     data_dict["approval_status"] = "pending"
-    _pending_dataset = {**pending_dataset, **data_dict}
 
-    # Override for authors/maintainers validation/formatting
-    _pending_dataset = stringify_actor_objects(_pending_dataset)
+    # Re-read the pending row under the package lock and merge this patch onto
+    # that copy. A save that read the row earlier and omitted visibility_type
+    # would otherwise write its old visibility back over a private edit that
+    # committed in between, and the live dataset would follow.
+    _lock_dataset_row(dataset_id)
+    try:
+        fresh_pending = _stored_pending_package_data(dataset_id)
+        if fresh_pending is not None:
+            pending_base = fresh_pending
+        else:
+            pending_base = dict(
+                tk.get_action("package_show")(context, {"id": dataset_id})
+            )
+        _pending_dataset = {**pending_base, **data_dict}
+        if org is not None:
+            _pending_dataset["organization"] = org
+        _pending_dataset = stringify_actor_objects(_pending_dataset)
+        # Normalize and reject before either write. An invalid value stored as
+        # an extra is treated as draft and drops the dataset's public access
+        # label.
+        proposed_visibility = _require_visibility_choice(
+            _pending_dataset.get("visibility_type") or "draft"
+        )
+        _pending_dataset["visibility_type"] = proposed_visibility
 
-    # pending_dataset_update is what decides the caller may store this payload.
-    # The live metadata write below uses ignore_auth and commits on its own, so
-    # a denial has to happen before that write.
-    pending_context_data = {
-        "package_id": dataset_id,
-        "package_data": _pending_dataset,
-    }
-    _check_access("pending_dataset_update", context, pending_context_data)
-
-    # The pending row is saved before any live metadata changes. A failed save
-    # then has nothing to undo, so it cannot write this snapshot back over a
-    # visibility or approval change that landed while the save was in progress.
-    snapshot = {
-        "approval_status": dataset_details.get("approval_status"),
-        "visibility_type": dataset_details.get("visibility_type"),
-        "approval_revision": _approval_revision(dataset_id),
-    }
-    # Normalize and reject before either write. An invalid value stored as an
-    # extra is treated as draft and drops the dataset's public access label.
-    proposed_visibility = _require_visibility_choice(
-        _pending_dataset.get("visibility_type") or "draft"
-    )
-    _pending_dataset["visibility_type"] = proposed_visibility
+        # pending_dataset_update is what decides the caller may store this
+        # payload. The live metadata write below uses ignore_auth and commits
+        # on its own, so a denial has to happen before that write.
+        pending_context_data = {
+            "package_id": dataset_id,
+            "package_data": _pending_dataset,
+        }
+        _check_access("pending_dataset_update", context, pending_context_data)
+    except Exception:
+        model.Session.rollback()
+        raise
 
     created = False
     try:
