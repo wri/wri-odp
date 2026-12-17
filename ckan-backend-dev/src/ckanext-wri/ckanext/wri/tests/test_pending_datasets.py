@@ -1984,6 +1984,122 @@ def test_a_second_approval_cannot_clear_the_first_reservation(mail_user):
 
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.ckan_config("ckan.auth.allow_dataset_collaborators", True)
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_reserve_pending_approval_uses_the_stored_visibility(mail_user):
+    sysadmin = factories.Sysadmin()
+    creator = factories.User()
+    collaborator = factories.User()
+    stranger = factories.User()
+    organization = factories.Organization()
+    private_dataset = factories.Dataset(
+        private=True,
+        rw_dataset=True,
+        title="Private dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="private",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    draft_dataset = factories.Dataset(
+        private=True,
+        rw_dataset=True,
+        title="Draft dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        visibility_type="draft",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    created = model.Package.get(private_dataset["id"])
+    created.creator_user_id = creator["id"]
+    model.repo.commit()
+    _set_package_extra(private_dataset["id"], "visibility_type", "private")
+    _set_package_extra(draft_dataset["id"], "visibility_type", "draft")
+    sysadmin_context = _approval_context(sysadmin["name"])
+    get_action("package_collaborator_create")(
+        sysadmin_context,
+        {
+            "id": draft_dataset["id"],
+            "user_id": collaborator["id"],
+            "capacity": "editor",
+        },
+    )
+    for dataset in (private_dataset, draft_dataset):
+        get_action("pending_dataset_create")(
+            sysadmin_context,
+            {"package_id": dataset["id"], "package_data": dataset},
+        )
+
+    creator_context = {
+        "model": model,
+        "session": model.Session,
+        "user": creator["name"],
+    }
+    shown = get_action("pending_dataset_show")(
+        sysadmin_context, {"package_id": private_dataset["id"]}
+    )
+    reserved = get_action("reserve_pending_approval")(
+        creator_context,
+        {
+            "dataset_id": private_dataset["id"],
+            "pending_last_modified": shown["last_modified"],
+            "pending_row_present": True,
+        },
+    )
+    get_action("release_pending_approval")(
+        creator_context,
+        {
+            "dataset_id": private_dataset["id"],
+            "approval_reservation_token": reserved["token"],
+        },
+    )
+
+    shown = get_action("pending_dataset_show")(
+        sysadmin_context, {"package_id": draft_dataset["id"]}
+    )
+    collaborator_context = {
+        "model": model,
+        "session": model.Session,
+        "user": collaborator["name"],
+    }
+    reserved = get_action("reserve_pending_approval")(
+        collaborator_context,
+        {
+            "dataset_id": draft_dataset["id"],
+            "pending_last_modified": shown["last_modified"],
+            "pending_row_present": True,
+        },
+    )
+    get_action("release_pending_approval")(
+        collaborator_context,
+        {
+            "dataset_id": draft_dataset["id"],
+            "approval_reservation_token": reserved["token"],
+        },
+    )
+
+    with pytest.raises(NotAuthorized):
+        get_action("reserve_pending_approval")(
+            {"model": model, "session": model.Session, "user": stranger["name"]},
+            {
+                "dataset_id": private_dataset["id"],
+                "pending_last_modified": shown["last_modified"],
+                "pending_row_present": True,
+            },
+        )
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_reserve_pending_approval_rejects_a_revision_that_already_changed(mail_user):
     sysadmin = factories.Sysadmin()

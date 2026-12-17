@@ -206,11 +206,28 @@ def _owner_org_change(context: Context, package, package_data):
     return None
 
 
+def _authorize_package_update(context: Context, package) -> None:
+    """Run package_update auth with the visibility stored on the dataset.
+
+    Passing only the id makes that check treat a private or draft dataset as
+    public, so a creator or editor collaborator who can save the pending edit
+    cannot reserve or release the approval.
+    """
+    auth_dict = {"id": package.id}
+    visibility = package.extras.get("visibility_type") if package.extras is not None else None
+    if isinstance(visibility, str) and visibility:
+        auth_dict["visibility_type"] = visibility
+    tk.check_access("package_update", dict(context, package=package), auth_dict)
+
+
 def reserve_pending_approval(context: Context, data_dict: DataDict) -> AuthResult:
     dataset_id = data_dict.get("dataset_id") or data_dict.get("id")
     if not isinstance(dataset_id, str) or not dataset_id:
         return {"success": False, "msg": tk._("dataset_id is required")}
-    tk.check_access("package_update", context, {"id": dataset_id})
+    package = context["model"].Package.get(dataset_id)
+    if package is None:
+        return {"success": False, "msg": tk._("Dataset not found")}
+    _authorize_package_update(context, package)
     return {"success": True}
 
 

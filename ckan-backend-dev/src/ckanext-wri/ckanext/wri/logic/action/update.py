@@ -1491,10 +1491,12 @@ def reserve_pending_approval(context: Context, data_dict: DataDict):
     dataset_id = data_dict.get("dataset_id") or data_dict.get("id")
     if not dataset_id:
         raise tk.ValidationError(_("dataset_id is required"))
-    _check_access("package_update", context, {"id": dataset_id})
     package = model.Package.get(dataset_id)
     if package is None:
         raise NotFound(_("Package was not found."))
+    from ckanext.wri.logic.auth.auth import _authorize_package_update
+
+    _authorize_package_update(context, package)
     if "pending_row_present" in data_dict:
         row_present = bool(data_dict.get("pending_row_present"))
     else:
@@ -1513,10 +1515,12 @@ def release_pending_approval(context: Context, data_dict: DataDict):
     token = data_dict.get(APPROVAL_RESERVATION_TOKEN_KEY)
     if not isinstance(token, str) or not token:
         raise tk.ValidationError(_("approval_reservation_token is required"))
-    _check_access("package_update", context, {"id": dataset_id})
     package = model.Package.get(dataset_id)
     if package is None:
         raise NotFound(_("Package was not found."))
+    from ckanext.wri.logic.auth.auth import _authorize_package_update
+
+    _authorize_package_update(context, package)
     _clear_approval_reservation(package.id, token)
     return {"dataset_id": package.id}
 
