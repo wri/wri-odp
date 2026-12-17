@@ -439,6 +439,13 @@ class WriPlugin(plugins.SingletonPlugin):
             model = context['model']
             original_timestamp = context.get('original_metadata_modified')
             if original_timestamp:
+                from ckanext.wri.logic.action.update import (
+                    _metadata_modified_datetime,
+                )
+
+                original_timestamp = _metadata_modified_datetime(
+                    original_timestamp
+                )
                 model.Session.query(model.Package).filter_by(
                     id=pkg_dict['id']
                 ).update({"metadata_modified": original_timestamp})

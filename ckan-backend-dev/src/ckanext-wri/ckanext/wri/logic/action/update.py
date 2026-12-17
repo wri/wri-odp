@@ -920,6 +920,33 @@ def compare_lists(original_list: List[Any], new_list: List[Any], path: str) -> L
     
     return differences
 
+def _metadata_modified_datetime(value):
+    """Return a naive datetime for the package.metadata_modified column.
+
+    package_show returns this field as an ISO string. Query.update assigns
+    that value onto the session's package, and expire_on_commit is off, so
+    the next package_show in the same session calls isoformat on a string.
+    """
+    if isinstance(value, datetime.datetime):
+        if value.tzinfo is not None:
+            return value.replace(tzinfo=None)
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return value
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1]
+    if len(text) > 6 and text[-6] in "+-" and text[-3] == ":":
+        text = text[:-6]
+    text = text.replace(" ", "T")
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return value
+
+
 def only_ignored_fields_changed(original_pkg, new_pkg):
     ignore_fields = {
         'approval_status',
@@ -1133,12 +1160,16 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
     new_pkg = tk.get_action("package_show")(context, {"id": data_dict["id"]})
     if only_ignored_fields_changed(old_pkg, new_pkg):
         log.info("Only ignored fields changed, making sure metadata_modified is not updated")
-        context['original_metadata_modified'] = old_pkg['metadata_modified']
-        model.Session.query(model.Package).filter_by(
-                        id=pkg.id
-        ).update({"metadata_modified": old_pkg['metadata_modified']})
+        restored_metadata_modified = _metadata_modified_datetime(
+            old_pkg["metadata_modified"]
+        )
+        context["original_metadata_modified"] = restored_metadata_modified
+        model.Session.query(model.Package).filter_by(id=pkg.id).update(
+            {"metadata_modified": restored_metadata_modified}
+        )
         model.Session.commit()
-        output['metadata_modified'] = old_pkg['metadata_modified']
+        model.Session.refresh(pkg)
+        output["metadata_modified"] = old_pkg["metadata_modified"]
         try:
             package_index = index_for('package')
             package_index.index_package(output)
