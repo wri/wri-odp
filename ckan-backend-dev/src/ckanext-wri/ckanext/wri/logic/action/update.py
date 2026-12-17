@@ -504,9 +504,15 @@ def _visibility_snapshot(dataset_id, metadata_context):
     caller indexes the copy and reads again; a newer committed visibility
     does not match, so the stale copy is not the document this call leaves
     in search.
+
+    expire_on_commit is off, and the lock query selects only the package id.
+    This session can still hold the package from before another worker
+    committed. Those cached values have to be dropped before the read, or
+    the confirmation compares and publishes the old row.
     """
     try:
         _lock_dataset_row(dataset_id)
+        model.Session.expire_all()
         shown = tk.get_action("package_show")(
             metadata_context, {"id": dataset_id}
         )

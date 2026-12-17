@@ -1225,6 +1225,68 @@ def test_package_patch_does_not_index_a_stale_public_snapshot(mail_user):
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_does_not_confirm_a_public_index_from_a_cached_session(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = _approved_dataset(organization["id"])
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    indexed = []
+
+    def index_package(package_dict):
+        indexed.append(package_dict)
+        if len(indexed) != 1:
+            return
+        # Another database session commits while this one still holds the
+        # package row. expire_on_commit is off, and the lock query selects
+        # only the package id, so nothing refreshes that cache.
+        other = model.meta.create_local_session()
+        try:
+            other.execute(
+                text(
+                    "UPDATE package_extra SET value = 'private' "
+                    "WHERE package_id = :id AND key = 'visibility_type'"
+                ),
+                {"id": dataset["id"]},
+            )
+            other.execute(
+                text(
+                    "UPDATE package SET metadata_modified = '2000-01-01 00:00:00' "
+                    "WHERE id = :id"
+                ),
+                {"id": dataset["id"]},
+            )
+            other.commit()
+        finally:
+            other.close()
+        cached = model.Session.query(model.Package).get(dataset["id"])
+        assert cached.metadata_modified.year != 2000
+
+    package_index = mock.Mock()
+    package_index.index_package.side_effect = index_package
+
+    with mock.patch(
+        "ckanext.wri.logic.action.update.index_for", return_value=package_index
+    ):
+        _patch_visibility(editor, organization, dataset, "public")
+
+    assert indexed[0]["visibility_type"] == "public"
+    assert indexed[-1]["visibility_type"] == "private"
+    assert indexed[-1]["metadata_modified"].startswith("2000-01-01")
+    package_index.delete_package.assert_not_called()
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_package_patch_hides_a_dataset_when_a_stale_public_republish_fails(mail_user):
     editor = factories.User()
     organization = factories.Organization(
