@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional, TypedDict
 from ckan.types import ActionResult, Context, DataDict
 from typing_extensions import TypeAlias
+import copy
 import logging
 import ckan.model as model
 from ckanext.wri.model.notification import Notification, notification_list_dictize
@@ -28,7 +29,7 @@ import requests
 from ckanext.wri.logic.action.get import validate_visibility
 import json
 from typing import Any, Dict, List, Tuple
-from ckan.lib.search import index_for
+from ckan.lib.search import SearchIndexError, index_for
 from ckanext.wri.logic import validators as wri_validators
 
 # encoding: utf-8
@@ -340,6 +341,63 @@ def _stored_pending_package_data(dataset_id):
     return {}
 
 
+# package_search serves the indexed document. A single Solr blip should not
+# leave the previous public copy in place, and it should not look like success.
+_VISIBILITY_INDEX_ATTEMPTS = 3
+
+
+def _index_committed_visibility(dataset_id, metadata_context) -> None:
+    """Publish the committed visibility to search, or hide the dataset.
+
+    The database commit has already succeeded, so rolling the session back
+    cannot undo a public-to-private change. package_search returns the indexed
+    document and its permission labels without reading the dataset again.
+    Retry the update. If it still fails, delete the search document so the
+    previous public copy cannot be served, then raise.
+    """
+    package_index = index_for("package")
+    last_error = None
+    for attempt in range(1, _VISIBILITY_INDEX_ATTEMPTS + 1):
+        try:
+            shown = tk.get_action("package_show")(
+                metadata_context, {"id": dataset_id}
+            )
+            # index_package mutates the dict, so each attempt needs its own copy.
+            package_index.index_package(copy.deepcopy(shown))
+            return
+        except Exception as exc:
+            last_error = exc
+            log.error(
+                "Failed to index package %s after pending metadata update "
+                "(attempt %s/%s): %s",
+                dataset_id,
+                attempt,
+                _VISIBILITY_INDEX_ATTEMPTS,
+                exc,
+            )
+    try:
+        package_index.delete_package({"id": dataset_id})
+        package_index.commit()
+    except Exception as exc:
+        log.error(
+            "Failed to remove package %s from search after an index error: %s",
+            dataset_id,
+            exc,
+        )
+        raise SearchIndexError(
+            _(
+                "Dataset visibility was saved but search still has the "
+                "previous copy"
+            )
+        ) from exc
+    raise SearchIndexError(
+        _(
+            "Dataset visibility was saved but search could not be updated. "
+            "The dataset was removed from search."
+        )
+    ) from last_error
+
+
 def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibility):
     """Mark the live dataset pending after its pending row has been saved.
 
@@ -393,12 +451,7 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     _set_package_extra_value(dataset_id, "visibility_type", visibility)
     model.Session.flush()
     model.repo.commit()
-    try:
-        shown = tk.get_action("package_show")(metadata_context, {"id": dataset_id})
-        index_for("package").index_package(shown)
-    except Exception as exc:
-        model.Session.rollback()
-        log.error("Failed to index package %s after pending metadata update: %s", dataset_id, exc)
+    _index_committed_visibility(dataset_id, metadata_context)
 
 
 def package_patch(context: Context, data_dict: DataDict):
