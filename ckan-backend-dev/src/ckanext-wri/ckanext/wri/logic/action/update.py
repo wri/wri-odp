@@ -452,6 +452,35 @@ def _index_committed_visibility(dataset_id, metadata_context) -> None:
     ) from last_error
 
 
+def _package_extra_value(package_id: str, key: str):
+    extra = (
+        model.Session.query(model.PackageExtra)
+        .filter_by(package_id=package_id, key=key)
+        .first()
+    )
+    if extra is None:
+        return None
+    return extra.value
+
+
+def _set_pending_visibility(dataset_id, visibility) -> None:
+    """Keep the pending row on the visibility a direct write just stored.
+
+    Approval applies the pending row. Leaving the old visibility there would
+    publish it over the direct change the live dataset is keeping.
+    """
+    pending = (
+        model.Session.query(PendingDatasets)
+        .filter(PendingDatasets.package_id == dataset_id)
+        .one_or_none()
+    )
+    if pending is None or not isinstance(pending.package_data, dict):
+        return
+    package_data = dict(pending.package_data)
+    package_data["visibility_type"] = visibility
+    pending.package_data = package_data
+
+
 def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibility):
     """Mark the live dataset pending after its pending row has been saved.
 
@@ -466,6 +495,13 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     earlier one can mark the live dataset pending and public. Skipping here
     would leave that dataset public. The visibility written is the one on the
     pending row now, which is the latest saved edit.
+
+    A direct write can change live visibility while the dataset stays pending,
+    for example an admin patch. That visibility is not on the pending row.
+    Writing the row's visibility would undo it. The row is updated to the
+    live value so a later approval does not undo it either. A competing
+    pending save replaces the row with a different visibility, and that one
+    is applied.
 
     Only those two extras change. A full package_update would revalidate fields
     that package_show does not return, and it would rewrite the rest of the
@@ -499,12 +535,30 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
         model.Session.rollback()
         return
     try:
-        visibility = _require_visibility_choice(
+        stored_visibility = _require_visibility_choice(
             stored.get("visibility_type") or proposed_visibility
         )
+        proposed = _require_visibility_choice(proposed_visibility)
+        live_visibility = _visibility_value(current.get("visibility_type"))
     except tk.ValidationError:
         model.Session.rollback()
         raise
+    visibility = stored_visibility
+    # The pending row still has the visibility this request saved. Live
+    # visibility moved while the dataset stayed pending, so the move was a
+    # direct write rather than a later pending save.
+    if (
+        visibility_changed
+        and current.get("approval_status") == "pending"
+        and stored_visibility == proposed
+        and live_visibility != stored_visibility
+    ):
+        try:
+            visibility = _require_visibility_choice(live_visibility)
+        except tk.ValidationError:
+            model.Session.rollback()
+            raise
+        _set_pending_visibility(dataset_id, visibility)
     _set_package_extra_value(dataset_id, "approval_status", "pending")
     _set_package_extra_value(dataset_id, "visibility_type", visibility)
     model.Session.flush()
@@ -539,6 +593,7 @@ def package_patch(context: Context, data_dict: DataDict):
         "visibility_type": dataset_details.get("visibility_type"),
         "approval_revision": _approval_revision(dataset_id),
     }
+    caller_set_visibility = "visibility_type" in data_dict
 
     org = None
     if data_dict.get("owner_org"):
@@ -578,6 +633,24 @@ def package_patch(context: Context, data_dict: DataDict):
         if org is not None:
             _pending_dataset["organization"] = org
         _pending_dataset = stringify_actor_objects(_pending_dataset)
+        if not caller_set_visibility:
+            live_visibility = _package_extra_value(dataset_id, "visibility_type")
+            fresh_visibility = _visibility_value(
+                pending_base.get("visibility_type") or "draft"
+            )
+            snapshot_visibility = _visibility_value(
+                snapshot.get("visibility_type") or "draft"
+            )
+            # The pending row still has the visibility this request first saw.
+            # Live visibility changed without a pending save, so keep it.
+            if (
+                live_visibility
+                and _visibility_value(live_visibility) != snapshot_visibility
+                and fresh_visibility == snapshot_visibility
+            ):
+                _pending_dataset["visibility_type"] = _require_visibility_choice(
+                    live_visibility
+                )
         # Normalize and reject before either write. An invalid value stored as
         # an extra is treated as draft and drops the dataset's public access
         # label.
