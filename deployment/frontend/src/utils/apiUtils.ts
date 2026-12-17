@@ -2357,7 +2357,13 @@ export async function approvePendingDataset(datasetId: string, session: Session)
             'Content-Type': 'application/json',
             Authorization: `${session.user.apikey}`,
         },
-        body: JSON.stringify(submittedDataset),
+        // The dataset is often already approved. This marker is what tells
+        // the action the call itself is the approval, so a resource edit of
+        // that same status does not advance the approval revision.
+        body: JSON.stringify({
+            ...submittedDataset,
+            advance_approval_revision: true,
+        }),
     });
     const dataset = (await datasetRes.json()) as CkanResponse<WriDataset>;
     if (!dataset.success && dataset.error) {
