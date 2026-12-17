@@ -44,6 +44,7 @@ from ckan.types.logic import ActionResult
 import logging
 import datetime
 import time
+import uuid
 import json
 from typing import Any, Union, TYPE_CHECKING, cast
 
@@ -278,6 +279,7 @@ PENDING_ROW_PRESENT_KEY = "pending_row_present"
 # after those external writes. It expires so a crashed approval cannot block
 # saves indefinitely.
 APPROVAL_RESERVATION_KEY = "approval_reservation"
+APPROVAL_RESERVATION_TOKEN_KEY = "approval_reservation_token"
 APPROVAL_RESERVATION_SECONDS = 600
 
 
@@ -303,7 +305,7 @@ def _pending_applied_visibility(package_id: str):
     return _visibility_value(value)
 
 
-def _approval_reservation_active(package_id: str) -> bool:
+def _current_approval_reservation(package_id: str):
     # Read the column from the database. Package.get can return a cached
     # row, and expire_on_commit is off, so that cache can miss a reservation
     # another request just committed.
@@ -313,19 +315,25 @@ def _approval_reservation_active(package_id: str) -> bool:
         .one_or_none()
     )
     plugin_data = row[0] if row else None
-    if not plugin_data:
-        return False
+    if not isinstance(plugin_data, dict):
+        return None
     reservation = plugin_data.get(APPROVAL_RESERVATION_KEY)
     if not isinstance(reservation, dict):
-        return False
+        return None
     expires_at = reservation.get("expires_at")
     if not isinstance(expires_at, str):
-        return False
+        return None
     try:
         deadline = datetime.datetime.fromisoformat(expires_at)
     except ValueError:
-        return False
-    return deadline > datetime.datetime.utcnow()
+        return None
+    if deadline <= datetime.datetime.utcnow():
+        return None
+    return reservation
+
+
+def _approval_reservation_active(package_id: str) -> bool:
+    return _current_approval_reservation(package_id) is not None
 
 
 def _reject_save_during_approval(package_id: str) -> None:
@@ -339,10 +347,24 @@ def _reject_save_during_approval(package_id: str) -> None:
     )
 
 
-def _reserve_pending_approval(package_id: str, row_was_present, last_modified) -> None:
-    """Reject a stale review, then hold the revision until approval finishes."""
+def _reserve_pending_approval(package_id: str, row_was_present, last_modified) -> str:
+    """Reject a stale or in-progress review, then hold the revision.
+
+    The returned token is the only value that can release this reservation.
+    A second approval of the same row must not overwrite it: that attempt's
+    cleanup would drop the reservation while the first is still writing
+    Resource Watch layers.
+    """
     _lock_dataset_row(package_id)
     model.Session.expire_all()
+    if _approval_reservation_active(package_id):
+        model.Session.rollback()
+        raise tk.ValidationError(
+            _(
+                "This dataset is already being approved. "
+                "Approve it again in a moment."
+            )
+        )
     _reject_stale_approval(package_id, row_was_present, last_modified)
     package = model.Package.get(package_id)
     plugin_data = dict(package.plugin_data or {})
@@ -351,7 +373,9 @@ def _reserve_pending_approval(package_id: str, row_was_present, last_modified) -
         if hasattr(last_modified, "isoformat")
         else last_modified
     )
+    token = uuid.uuid4().hex
     plugin_data[APPROVAL_RESERVATION_KEY] = {
+        "token": token,
         "last_modified": recorded,
         "row_present": bool(row_was_present),
         "expires_at": (
@@ -361,18 +385,23 @@ def _reserve_pending_approval(package_id: str, row_was_present, last_modified) -
     }
     package.plugin_data = plugin_data
     model.repo.commit()
+    return token
 
 
-def _clear_approval_reservation(package_id: str) -> None:
+def _clear_approval_reservation(package_id: str, token: str) -> None:
+    """Drop the reservation when this attempt owns it.
+
+    A token that does not match leaves the reservation in place and releases
+    the package lock. Another approval's failure must not unblock pending saves.
+    """
     _lock_dataset_row(package_id)
     model.Session.expire_all()
     package = model.Package.get(package_id)
-    if package is None:
+    plugin_data = dict(package.plugin_data or {}) if package is not None else {}
+    reservation = plugin_data.get(APPROVAL_RESERVATION_KEY)
+    owner = reservation.get("token") if isinstance(reservation, dict) else None
+    if package is None or not token or owner != token:
         model.Session.rollback()
-        return
-    plugin_data = dict(package.plugin_data or {})
-    if APPROVAL_RESERVATION_KEY not in plugin_data:
-        model.repo.commit()
         return
     plugin_data.pop(APPROVAL_RESERVATION_KEY, None)
     package.plugin_data = plugin_data
@@ -1221,6 +1250,9 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
     pending_stamp_sent, pending_last_modified = _pop_request_marker(
         data_dict, context, PENDING_LAST_MODIFIED_KEY
     )
+    _, reservation_token = _pop_request_marker(
+        data_dict, context, APPROVAL_RESERVATION_TOKEN_KEY
+    )
     model = context["model"]
     name_or_id = data_dict.get("id") or data_dict.get("name")
     if name_or_id is None:
@@ -1387,11 +1419,13 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
             package_index.index_package(output)
         except Exception as e:
             log.error(f"Failed to index package {output['id']}: {e}")
-    if advance_approval_revision:
+    if advance_approval_revision and isinstance(reservation_token, str):
         # The dataset update is already committed. A failed release only
         # leaves the reservation until it expires, so approval still succeeds.
+        # A token from another attempt does not clear the reservation still
+        # held by the approval that is writing layers.
         try:
-            _clear_approval_reservation(pkg.id)
+            _clear_approval_reservation(pkg.id, reservation_token)
         except Exception as e:
             log.error(e)
     return output
@@ -1465,10 +1499,10 @@ def reserve_pending_approval(context: Context, data_dict: DataDict):
         row_present = bool(data_dict.get("pending_row_present"))
     else:
         row_present = True
-    _reserve_pending_approval(
+    token = _reserve_pending_approval(
         package.id, row_present, data_dict.get("pending_last_modified")
     )
-    return {"dataset_id": package.id}
+    return {"dataset_id": package.id, "token": token}
 
 
 def release_pending_approval(context: Context, data_dict: DataDict):
@@ -1476,11 +1510,14 @@ def release_pending_approval(context: Context, data_dict: DataDict):
     dataset_id = data_dict.get("dataset_id") or data_dict.get("id")
     if not dataset_id:
         raise tk.ValidationError(_("dataset_id is required"))
+    token = data_dict.get(APPROVAL_RESERVATION_TOKEN_KEY)
+    if not isinstance(token, str) or not token:
+        raise tk.ValidationError(_("approval_reservation_token is required"))
     _check_access("package_update", context, {"id": dataset_id})
     package = model.Package.get(dataset_id)
     if package is None:
         raise NotFound(_("Package was not found."))
-    _clear_approval_reservation(package.id)
+    _clear_approval_reservation(package.id, token)
     return {"dataset_id": package.id}
 
 
@@ -1558,9 +1595,10 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
 
     # Validate this revision before Resource Watch writes, and keep a pending
     # save from committing until the approval finishes or gives up.
-    _reserve_pending_approval(
+    reservation_token = _reserve_pending_approval(
         dataset_id, pending_row_present, pending_last_modified
     )
+    pending_dataset[APPROVAL_RESERVATION_TOKEN_KEY] = reservation_token
     created_rw_dataset_id = None
     created_layers = []
     try:
@@ -1645,7 +1683,7 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
             except Exception as cleanup_error:
                 log.error(cleanup_error)
         try:
-            _clear_approval_reservation(dataset_id)
+            _clear_approval_reservation(dataset_id, reservation_token)
         except Exception as cleanup_error:
             log.error(cleanup_error)
         raise
