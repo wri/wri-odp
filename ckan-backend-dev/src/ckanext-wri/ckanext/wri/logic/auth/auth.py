@@ -177,6 +177,35 @@ def pending_dataset_show(context: Context, data_dict: DataDict) -> AuthResult:
         }
 
 
+def _owner_org_change(context: Context, package, package_data):
+    """Return an auth failure when package_data moves the dataset to another org.
+
+    Same organization, whether referenced by id or name, is not a change. A
+    real change has to pass the installed package_owner_org_update auth:
+    approval later writes owner_org with auth ignored.
+    """
+    if not isinstance(package_data, dict) or "owner_org" not in package_data:
+        return None
+    owner_org = package_data.get("owner_org")
+    if owner_org is None or owner_org == "":
+        proposed_id = None
+    elif not isinstance(owner_org, str):
+        return {"success": False, "msg": tk._("owner_org is invalid")}
+    else:
+        org = context["model"].Group.get(owner_org)
+        if org is None or not org.is_organization:
+            return {"success": False, "msg": tk._("Organization was not found")}
+        proposed_id = org.id
+    if proposed_id == package.owner_org:
+        return None
+    tk.check_access(
+        "package_owner_org_update",
+        context,
+        {"id": package.id, "organization_id": proposed_id},
+    )
+    return None
+
+
 def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
     # Authorize the dataset being written, not a caller-supplied id. package_update
     # reads id, and package_data can contain any other package id.
@@ -246,6 +275,9 @@ def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
             "msg": tk._("User %s not authorized to edit these groups")
             % str(context.get("user")),
         }
+    owner_org_error = _owner_org_change(context, package, package_data)
+    if owner_org_error:
+        return owner_org_error
     return {"success": True}
 
 def pending_dataset_delete(context: Context, data_dict: DataDict) -> AuthResult:

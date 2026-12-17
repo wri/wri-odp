@@ -246,6 +246,82 @@ def test_pending_dataset_update_allows_an_org_editor(mail_user):
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_rejects_an_organization_the_editor_cannot_claim(mail_user):
+    sysadmin = factories.Sysadmin()
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    destination = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "admin"}]
+    )
+    topic = factories.Group()
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": editor["name"],
+    }
+    get_action("pending_dataset_create")(
+        context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+
+    # The edit form sends the current organization id, or its name.
+    for same_org in (organization["id"], organization["name"]):
+        updated = dict(dataset)
+        updated["title"] = "Same organization"
+        updated["owner_org"] = same_org
+        result = get_action("pending_dataset_update")(
+            context,
+            {"package_id": dataset["id"], "package_data": updated},
+        )
+        assert result["package_data"]["title"] == "Same organization"
+
+    # package_owner_org_update is sysadmin-only, including for an admin of the
+    # destination. Approval would otherwise apply the transfer with auth ignored.
+    for foreign_org in (destination["id"], destination["name"], topic["id"], "missing-org"):
+        updated = dict(dataset)
+        updated["owner_org"] = foreign_org
+        with pytest.raises(NotAuthorized):
+            get_action("pending_dataset_update")(
+                context,
+                {"package_id": dataset["id"], "package_data": updated},
+            )
+
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["owner_org"] == organization["name"]
+
+    moved = dict(dataset)
+    moved["owner_org"] = destination["name"]
+    result = get_action("pending_dataset_update")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": sysadmin["name"],
+        },
+        {"package_id": dataset["id"], "package_data": moved},
+    )
+    assert result["package_data"]["owner_org"] == destination["name"]
+
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_pending_dataset_update_rejects_groups_the_editor_cannot_manage(mail_user):
     editor = factories.User()
     organization = factories.Organization(
