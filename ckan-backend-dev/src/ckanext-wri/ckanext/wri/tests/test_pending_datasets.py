@@ -1120,6 +1120,47 @@ def test_package_patch_hides_the_dataset_when_visibility_reindex_fails(mail_user
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_does_not_index_a_stale_public_snapshot(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = _approved_dataset(organization["id"])
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    indexed = []
+
+    def index_package(package_dict):
+        indexed.append(package_dict.get("visibility_type"))
+        # A later private save commits and indexes while this public snapshot
+        # is being published. Returning success here would leave that private
+        # document overwritten.
+        if len(indexed) == 1:
+            _set_package_extra(dataset["id"], "visibility_type", "private")
+
+    package_index = mock.Mock()
+    package_index.index_package.side_effect = index_package
+
+    with mock.patch(
+        "ckanext.wri.logic.action.update.index_for", return_value=package_index
+    ):
+        _patch_visibility(editor, organization, dataset, "public")
+
+    assert indexed[-1] == "private"
+    package_index.delete_package.assert_not_called()
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["visibility_type"] == "private"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_package_patch_rejects_an_unknown_visibility_without_changing_the_dataset(mail_user):
     editor = factories.User()
     organization = factories.Organization(
