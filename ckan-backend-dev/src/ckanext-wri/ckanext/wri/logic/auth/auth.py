@@ -194,7 +194,9 @@ def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
     # package_data must not be able to choose a different one.
     # Approval later applies this payload with auth ignored. package_update
     # appends applications onto groups before that write, so both lists are
-    # checked here. _check_group_auth rejects a group the editor cannot manage.
+    # checked here. _check_group_auth rejects a group the editor cannot manage,
+    # and skips the groups the dataset already has only when context carries
+    # the package. A copy keeps that package out of the caller's context.
     # check_access returns True, and this auth function has to return a dict.
     auth_dict = {"id": package.id}
     package_data = data_dict.get("package_data")
@@ -216,7 +218,7 @@ def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
     visibility = package.extras.get("visibility_type") if package.extras is not None else None
     if isinstance(visibility, str) and visibility:
         auth_dict["visibility_type"] = visibility
-    tk.check_access("package_update", context, auth_dict)
+    tk.check_access("package_update", dict(context, package=package), auth_dict)
     return {"success": True}
 
 def pending_dataset_delete(context: Context, data_dict: DataDict) -> AuthResult:

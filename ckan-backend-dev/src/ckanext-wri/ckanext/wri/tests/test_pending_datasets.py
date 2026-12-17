@@ -337,6 +337,80 @@ def test_pending_dataset_update_allows_a_group_the_editor_can_manage(mail_user):
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_allows_groups_the_dataset_already_has(mail_user):
+    sysadmin = factories.Sysadmin()
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    existing_topic = factories.Group()
+    existing_application = factories.Group(
+        type="application", homepage_url="http://example.com"
+    )
+    foreign_group = factories.Group()
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    sysadmin_context = {
+        "model": model,
+        "session": model.Session,
+        "user": sysadmin["name"],
+    }
+    for group in (existing_topic, existing_application):
+        get_action("member_create")(
+            sysadmin_context,
+            {
+                "id": group["id"],
+                "object": dataset["id"],
+                "object_type": "package",
+                "capacity": "public",
+            },
+        )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": editor["name"],
+    }
+    get_action("pending_dataset_create")(
+        context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+
+    # The dashboard edit form sends every topic and application the dataset
+    # already has in groups, including ones the editor is not a member of.
+    updated = dict(dataset)
+    updated["title"] = "Editor title"
+    updated["groups"] = [
+        {"id": existing_topic["id"], "name": existing_topic["name"]},
+        {"id": existing_application["id"], "name": existing_application["name"]},
+    ]
+    result = get_action("pending_dataset_update")(
+        context,
+        {"package_id": dataset["id"], "package_data": updated},
+    )
+
+    assert result["package_data"]["title"] == "Editor title"
+
+    updated["groups"].append({"id": foreign_group["id"], "name": foreign_group["name"]})
+    with pytest.raises(NotAuthorized):
+        get_action("pending_dataset_update")(
+            context,
+            {"package_id": dataset["id"], "package_data": updated},
+        )
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_pending_dataset_update_rejects_applications_the_editor_cannot_manage(mail_user):
     editor = factories.User()
     organization = factories.Organization(
