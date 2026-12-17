@@ -496,14 +496,31 @@ def _delete_approved_pending_row(dataset_id, row_was_present, expected_last_modi
 _VISIBILITY_INDEX_ATTEMPTS = 3
 
 
+def _search_permission_labels(dataset_id):
+    """Labels package_search uses to decide who can see this dataset.
+
+    A public dataset that becomes a draft, leaves the active state, or
+    changes owner keeps visibility_type public and still loses the public
+    label. The label function is the same one Solr writes at index time.
+    """
+    import ckan.lib.plugins as lib_plugins
+
+    package = model.Package.get(dataset_id)
+    if package is None:
+        return None
+    return tuple(
+        lib_plugins.get_permission_labels().get_dataset_labels(package)
+    )
+
+
 def _visibility_snapshot(dataset_id, metadata_context):
     """Read the dataset under the package-row lock, then release the lock.
 
     The lock is not held across the Solr call. A visibility write takes the
     same lock, so it cannot commit between this read and the unlock. The
-    caller indexes the copy and reads again; a newer committed visibility
-    does not match, so the stale copy is not the document this call leaves
-    in search.
+    caller indexes the copy and reads again; a newer permission state does
+    not match, so the stale copy is not the document this call leaves in
+    search.
 
     expire_on_commit is off, and the lock query selects only the package id.
     This session can still hold the package from before another worker
@@ -516,12 +533,10 @@ def _visibility_snapshot(dataset_id, metadata_context):
         shown = tk.get_action("package_show")(
             metadata_context, {"id": dataset_id}
         )
-        live_visibility = _visibility_value(
-            shown.get("visibility_type") or "draft"
-        )
+        labels = _search_permission_labels(dataset_id)
         snapshot = copy.deepcopy(shown)
         model.repo.commit()
-        return snapshot, live_visibility
+        return snapshot, labels
     except Exception:
         model.Session.rollback()
         raise
@@ -534,15 +549,15 @@ def _index_committed_visibility(dataset_id, metadata_context) -> None:
     cannot undo a public-to-private change. package_search returns the indexed
     document and its permission labels without reading the dataset again.
     Retry the update. A document is current only when a later locked read
-    still has the visibility that was indexed. Leaving this loop without
-    that match means the call may have written an older snapshot over a
-    newer publication and then failed to put the current one back. Delete
-    the search document anyway. A database visibility that moved on does
-    not prove the indexed copy is the current one. Then raise.
+    still has the permission labels that were indexed. Visibility staying
+    public is not enough: draft, state, and ownership change those labels
+    too. Leaving this loop without that match means the call may have
+    written an older snapshot over a newer publication and then failed to
+    put the current one back. Delete the search document anyway. Then raise.
     """
     package_index = index_for("package")
     last_error = None
-    published_visibility = None
+    published_labels = None
     index_attempts = 0
     publications = 0
     while (
@@ -550,7 +565,7 @@ def _index_committed_visibility(dataset_id, metadata_context) -> None:
         and publications < _VISIBILITY_INDEX_ATTEMPTS
     ):
         try:
-            snapshot, live_visibility = _visibility_snapshot(
+            snapshot, live_labels = _visibility_snapshot(
                 dataset_id, metadata_context
             )
         except Exception as exc:
@@ -565,7 +580,7 @@ def _index_committed_visibility(dataset_id, metadata_context) -> None:
                 exc,
             )
             continue
-        if published_visibility == live_visibility:
+        if published_labels is not None and published_labels == live_labels:
             return
         try:
             # index_package mutates the dict, so each attempt needs its own copy.
@@ -582,7 +597,7 @@ def _index_committed_visibility(dataset_id, metadata_context) -> None:
                 exc,
             )
             continue
-        published_visibility = live_visibility
+        published_labels = live_labels
         publications += 1
 
     try:

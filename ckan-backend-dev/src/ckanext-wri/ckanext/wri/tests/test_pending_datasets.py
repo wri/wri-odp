@@ -1285,6 +1285,75 @@ def test_package_patch_does_not_confirm_a_public_index_from_a_cached_session(mai
     package_index.delete_package.assert_not_called()
 
 
+def _draft_is_set(value):
+    return value is True or str(value).strip().lower() == "true"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_does_not_confirm_a_public_index_after_the_dataset_becomes_a_draft(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = _approved_dataset(organization["id"])
+    get_action("pending_dataset_create")(
+        {
+            "model": model,
+            "session": model.Session,
+            "user": editor["name"],
+            "ignore_auth": True,
+        },
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+    indexed = []
+
+    def index_package(package_dict):
+        indexed.append(package_dict)
+        if len(indexed) != 1:
+            return
+        # Visibility stays public. Search stops treating the dataset as
+        # public once it is a draft, so confirming on visibility alone
+        # would leave the earlier public document searchable.
+        other = model.meta.create_local_session()
+        try:
+            updated = other.execute(
+                text(
+                    "UPDATE package_extra SET value = 'true' "
+                    "WHERE package_id = :id AND key = 'draft'"
+                ),
+                {"id": dataset["id"]},
+            )
+            if updated.rowcount == 0:
+                other.execute(
+                    text(
+                        "INSERT INTO package_extra "
+                        "(id, package_id, key, value, state) "
+                        "VALUES (:extra_id, :id, 'draft', 'true', 'active')"
+                    ),
+                    {
+                        "extra_id": model.types.make_uuid(),
+                        "id": dataset["id"],
+                    },
+                )
+            other.commit()
+        finally:
+            other.close()
+
+    package_index = mock.Mock()
+    package_index.index_package.side_effect = index_package
+
+    with mock.patch(
+        "ckanext.wri.logic.action.update.index_for", return_value=package_index
+    ):
+        _patch_visibility(editor, organization, dataset, "public")
+
+    assert not _draft_is_set(indexed[0].get("draft"))
+    assert _draft_is_set(indexed[-1].get("draft"))
+    assert indexed[-1]["visibility_type"] == "public"
+    package_index.delete_package.assert_not_called()
+
+
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_package_patch_hides_a_dataset_when_a_stale_public_republish_fails(mail_user):
