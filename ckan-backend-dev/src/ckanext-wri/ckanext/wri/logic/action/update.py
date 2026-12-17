@@ -521,23 +521,22 @@ def _visibility_snapshot(dataset_id, metadata_context):
         raise
 
 
-def _index_committed_visibility(
-    dataset_id, metadata_context, committed_visibility
-) -> None:
+def _index_committed_visibility(dataset_id, metadata_context) -> None:
     """Publish the committed visibility to search, or hide the dataset.
 
     The database commit has already succeeded, so rolling the session back
     cannot undo a public-to-private change. package_search returns the indexed
     document and its permission labels without reading the dataset again.
     Retry the update. A document is current only when a later locked read
-    still has the visibility that was indexed. If indexing still fails and
-    the row still has this request's visibility, delete the search document
-    so the previous public copy cannot be served, then raise.
+    still has the visibility that was indexed. Leaving this loop without
+    that match means the call may have written an older snapshot over a
+    newer publication and then failed to put the current one back. Delete
+    the search document anyway. A database visibility that moved on does
+    not prove the indexed copy is the current one. Then raise.
     """
     package_index = index_for("package")
     last_error = None
     published_visibility = None
-    committed_visibility = _visibility_value(committed_visibility)
     index_attempts = 0
     publications = 0
     while (
@@ -581,14 +580,11 @@ def _index_committed_visibility(
         publications += 1
 
     try:
+        # A visibility write takes this lock before it commits, so it cannot
+        # publish between the delete and the unlock.
         _lock_dataset_row(dataset_id)
-        live_visibility = _visibility_value(
-            _package_extra_value(dataset_id, "visibility_type") or "draft"
-        )
-        superseded = live_visibility != committed_visibility
-        if not superseded:
-            package_index.delete_package({"id": dataset_id})
-            package_index.commit()
+        package_index.delete_package({"id": dataset_id})
+        package_index.commit()
         model.repo.commit()
     except Exception as exc:
         model.Session.rollback()
@@ -603,13 +599,6 @@ def _index_committed_visibility(
                 "previous copy"
             )
         ) from exc
-    if superseded:
-        raise SearchIndexError(
-            _(
-                "Dataset visibility was saved but search still has the "
-                "previous copy"
-            )
-        ) from last_error
     raise SearchIndexError(
         _(
             "Dataset visibility was saved but search could not be updated. "
@@ -709,7 +698,7 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     _set_package_extra_value(dataset_id, "visibility_type", visibility)
     model.Session.flush()
     model.repo.commit()
-    _index_committed_visibility(dataset_id, metadata_context, visibility)
+    _index_committed_visibility(dataset_id, metadata_context)
 
 
 def _organization_visibility(owner_org):
