@@ -1,6 +1,7 @@
 import pytest
 
 from ckan.logic import NotFound, get_action, ValidationError
+from ckanext.wri.logic.validators import dataset_cross_fields
 from ckan import model
 import ckan.tests.factories as factories
 from ckan.logic import get_action
@@ -204,3 +205,83 @@ def test_package_create(mail_user):
         )
     except NotFound:
         pass
+
+
+def _rw_dataset_payload(organization_id, **overrides):
+    payload = {
+        "title": "Resource Watch dataset",
+        "owner_org": organization_id,
+        "rw_dataset": True,
+        "visibility_type": "private",
+        "maintainers": [{"name": "Datopian", "email": "datopian@example.com"}],
+        "resources": [],
+    }
+    payload.update(overrides)
+    return payload
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_new_rw_dataset_with_an_id_requires_connector_fields(mail_user):
+    user = factories.Sysadmin()
+    organization = factories.Organization()
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": user["name"],
+        "ignore_auth": True,
+    }
+    missing_id = "11111111-1111-1111-1111-111111111111"
+
+    with pytest.raises(ValidationError) as missing:
+        get_action("package_create")(
+            context,
+            _rw_dataset_payload(organization["id"], id=missing_id),
+        )
+
+    assert "connectorType" in missing.value.error_dict
+    assert model.Package.get(missing_id) is None
+
+    with pytest.raises(ValidationError) as no_id:
+        get_action("package_create")(
+            context,
+            _rw_dataset_payload(organization["id"]),
+        )
+
+    assert "connectorType" in no_id.value.error_dict
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_existing_rw_dataset_can_be_saved_without_connector_fields(mail_user):
+    user = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = factories.Dataset(
+        owner_org=organization["id"],
+        rw_dataset=True,
+        title="Existing RW dataset",
+        visibility_type="private",
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": user["name"],
+        "ignore_auth": True,
+    }
+
+    shown = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert "connectorType" not in shown
+    dataset_cross_fields(
+        context,
+        _rw_dataset_payload(
+            organization["id"],
+            id=dataset["id"],
+            title="Existing RW dataset revised",
+        ),
+    )
