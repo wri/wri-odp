@@ -215,6 +215,21 @@ def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
                 % str(context.get("user")),
             }
         auth_dict["groups"] = groups + applications
+        # _check_group_auth resolves id first, but pending_dataset_show and
+        # approval load whatever name refers to, so both must be the same group.
+        for group_ref in auth_dict["groups"]:
+            if not isinstance(group_ref, dict):
+                continue
+            group_id = group_ref.get("id")
+            group_name = group_ref.get("name")
+            if group_id and group_name:
+                by_id = context["model"].Group.get(group_id)
+                by_name = context["model"].Group.get(group_name)
+                if by_id is None or by_name is None or by_id.id != by_name.id:
+                    return {
+                        "success": False,
+                        "msg": tk._("Group id and name must identify the same group"),
+                    }
     visibility = package.extras.get("visibility_type") if package.extras is not None else None
     if isinstance(visibility, str) and visibility:
         auth_dict["visibility_type"] = visibility

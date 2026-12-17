@@ -411,6 +411,61 @@ def test_pending_dataset_update_allows_groups_the_dataset_already_has(mail_user)
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_update_rejects_a_group_whose_id_and_name_disagree(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    topic = factories.Group(
+        users=[{"name": editor["name"], "capacity": "member"}]
+    )
+    foreign_group = factories.Group()
+    dataset = factories.Dataset(
+        private=False,
+        rw_dataset=True,
+        title="My dataset",
+        wri_data=False,
+        owner_org=organization["id"],
+        technical_notes="http://example.com/technical_notes.pdf",
+        connectorType="rest",
+        provider="cartodb",
+        connectorUrl="https://example.com/api/data",
+        authors=[{"name": "Datopian", "email": "datopian@example.com"}],
+        maintainers=[{"name": "Datopian", "email": "datopian@example.com"}],
+    )
+    context = {
+        "model": model,
+        "session": model.Session,
+        "user": editor["name"],
+    }
+    get_action("pending_dataset_create")(
+        context,
+        {"package_id": dataset["id"], "package_data": dataset},
+    )
+
+    # The id passes the group check, while pending_dataset_show and approval
+    # load whatever name refers to, including another group's id.
+    for mismatched in (
+        {"id": topic["id"], "name": foreign_group["name"]},
+        {"id": topic["id"], "name": foreign_group["id"]},
+    ):
+        updated = dict(dataset)
+        updated["groups"] = [mismatched]
+        with pytest.raises(NotAuthorized):
+            get_action("pending_dataset_update")(
+                context,
+                {"package_id": dataset["id"], "package_data": updated},
+            )
+
+    stored = get_action("pending_dataset_show")(
+        {"ignore_auth": True}, {"package_id": dataset["id"]}
+    )
+    stored_group_ids = [group.get("id") for group in stored["package_data"].get("groups") or []]
+    assert foreign_group["id"] not in stored_group_ids
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_pending_dataset_update_rejects_applications_the_editor_cannot_manage(mail_user):
     editor = factories.User()
     organization = factories.Organization(
