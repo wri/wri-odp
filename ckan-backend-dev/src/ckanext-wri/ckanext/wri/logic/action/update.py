@@ -323,6 +323,59 @@ def _visibility_value(visibility, fallback="draft"):
     return str(visibility or fallback)
 
 
+# Same values as visibility_type in ckan_dataset.yaml. Used when the scheming
+# schema cannot be read. get_dataset_labels treats anything else as draft and
+# drops the dataset's public or internal access label.
+_VISIBILITY_CHOICES = ("private", "internal", "public", "draft")
+_visibility_choice_cache = None
+
+
+def _visibility_choices():
+    global _visibility_choice_cache
+    if _visibility_choice_cache:
+        return _visibility_choice_cache
+    choices = ()
+    try:
+        import ckanext.scheming.helpers as scheming_helpers
+
+        schema = scheming_helpers.scheming_get_dataset_schema("dataset") or {}
+        for field in schema.get("dataset_fields", []):
+            if field.get("field_name") != "visibility_type":
+                continue
+            choices = tuple(
+                choice["value"]
+                for choice in field.get("choices") or []
+                if isinstance(choice, dict) and choice.get("value")
+            )
+            break
+    except Exception:
+        log.warning("Could not read visibility_type choices from the dataset schema")
+    if not choices:
+        choices = _VISIBILITY_CHOICES
+    _visibility_choice_cache = choices
+    return choices
+
+
+def _require_visibility_choice(visibility):
+    """Return a schema visibility value, or reject the write.
+
+    The pending-metadata update stores this extra directly, so it does not
+    pass the select-field validator on the package-update path.
+    """
+    normalized = _visibility_value(visibility)
+    choices = _visibility_choices()
+    if normalized not in choices:
+        raise tk.ValidationError(
+            {
+                "visibility_type": _(
+                    "Visibility must be one of: %s"
+                )
+                % ", ".join(choices)
+            }
+        )
+    return normalized
+
+
 def _stored_pending_package_data(dataset_id):
     """Read the pending row on the caller's transaction.
 
@@ -444,9 +497,13 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     ) != "pending":
         model.Session.rollback()
         return
-    visibility = _visibility_value(
-        stored.get("visibility_type") or proposed_visibility
-    )
+    try:
+        visibility = _require_visibility_choice(
+            stored.get("visibility_type") or proposed_visibility
+        )
+    except tk.ValidationError:
+        model.Session.rollback()
+        raise
     _set_package_extra_value(dataset_id, "approval_status", "pending")
     _set_package_extra_value(dataset_id, "visibility_type", visibility)
     model.Session.flush()
@@ -537,11 +594,12 @@ def package_patch(context: Context, data_dict: DataDict):
         "visibility_type": dataset_details.get("visibility_type"),
         "approval_revision": _approval_revision(dataset_id),
     }
-    proposed_visibility = (
-        _pending_dataset.get("visibility_type")
-        if _pending_dataset.get("visibility_type")
-        else "draft"
+    # Normalize and reject before either write. An invalid value stored as an
+    # extra is treated as draft and drops the dataset's public access label.
+    proposed_visibility = _require_visibility_choice(
+        _pending_dataset.get("visibility_type") or "draft"
     )
+    _pending_dataset["visibility_type"] = proposed_visibility
 
     created = False
     try:

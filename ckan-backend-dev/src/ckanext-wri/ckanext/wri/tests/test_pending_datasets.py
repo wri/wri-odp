@@ -1120,6 +1120,39 @@ def test_package_patch_hides_the_dataset_when_visibility_reindex_fails(mail_user
 
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_package_patch_rejects_an_unknown_visibility_without_changing_the_dataset(mail_user):
+    editor = factories.User()
+    organization = factories.Organization(
+        users=[{"name": editor["name"], "capacity": "editor"}]
+    )
+    dataset = _approved_dataset(organization["id"])
+
+    with pytest.raises(ValidationError) as excinfo:
+        get_action("package_patch")(
+            {
+                "model": model,
+                "session": model.Session,
+                "user": editor["name"],
+            },
+            {
+                "id": dataset["id"],
+                "owner_org": organization["id"],
+                "title": "Bad visibility",
+                "visibility_type": "not-a-valid-visibility",
+                "technical_notes": dataset["technical_notes"],
+                "maintainers": dataset["maintainers"],
+            },
+        )
+
+    assert "visibility_type" in excinfo.value.error_dict
+    live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
+    assert live["approval_status"] == "approved"
+    assert live["visibility_type"] == "public"
+    assert PendingDatasets.get(dataset["id"]) is None
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_package_patch_does_not_mark_pending_after_approval_consumes_the_row(mail_user):
     editor = factories.User()
     organization = factories.Organization(
