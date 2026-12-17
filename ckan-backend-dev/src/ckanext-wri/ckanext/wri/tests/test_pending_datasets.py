@@ -2141,6 +2141,144 @@ def test_a_failed_approval_does_not_commit_flushed_package_changes(mail_user):
     assert result["package_data"]["title"] == "Saved after the failed approval"
 
 
+def _layer_pending_dataset(organization_id):
+    dataset = _approved_dataset(organization_id)
+    dataset["resources"] = [
+        {
+            "id": "layer-resource",
+            "layerObjRaw": {"name": "layer"},
+            "format": "Layer",
+            "name": "layer",
+        }
+    ]
+    return dataset
+
+
+def _store_layer_pending_dataset(dataset):
+    # package_create already stored a pending row. Replace its payload without
+    # the resource indexer, which rejects a layer that has no resource id.
+    pending = (
+        model.Session.query(PendingDatasets)
+        .filter(PendingDatasets.package_id == dataset["id"])
+        .one()
+    )
+    pending.package_data = dataset
+    model.repo.commit()
+
+
+def _failing_package_update(dataset_id, commit_revision):
+    import ckan.plugins.toolkit as tk
+
+    real_get_action = tk.get_action
+
+    def failing_get_action(name):
+        if name != "package_update":
+            return real_get_action(name)
+
+        def fail(context, data_dict):
+            if commit_revision:
+                package = model.Package.get(dataset_id)
+                plugin_data = dict(package.plugin_data or {})
+                plugin_data["approval_revision"] = (
+                    int(plugin_data.get("approval_revision") or 0) + 1
+                )
+                package.plugin_data = plugin_data
+                model.repo.commit()
+            raise ValidationError({"message": "approval failed"})
+
+        return fail
+
+    return failing_get_action
+
+
+@mock.patch("ckanext.wri.logic.action.update.delete_layer_rw")
+@mock.patch("ckanext.wri.logic.action.update.create_layer_rw")
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_a_committed_approval_keeps_resource_watch_objects_when_the_response_fails(
+    mail_user, create_layer_rw, delete_layer_rw
+):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _layer_pending_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    _store_layer_pending_dataset(dataset)
+    create_layer_rw.return_value = {
+        "url": "https://api.resourcewatch.org/v1/layer/created",
+        "rw_id": "created-layer",
+    }
+    with mock.patch(
+        "ckan.plugins.toolkit.get_action",
+        side_effect=_failing_package_update(dataset["id"], True),
+    ):
+        with pytest.raises(ValidationError):
+            get_action("approve_pending_dataset")(
+                context, {"dataset_id": dataset["id"]}
+            )
+    create_layer_rw.assert_called_once()
+    delete_layer_rw.assert_not_called()
+
+
+@mock.patch("ckanext.wri.logic.action.update.delete_layer_rw")
+@mock.patch("ckanext.wri.logic.action.update.create_layer_rw")
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_an_uncommitted_approval_deletes_resource_watch_objects(
+    mail_user, create_layer_rw, delete_layer_rw
+):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _layer_pending_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    _store_layer_pending_dataset(dataset)
+    created = {
+        "url": "https://api.resourcewatch.org/v1/layer/created",
+        "rw_id": "created-layer",
+    }
+    create_layer_rw.return_value = created
+    with mock.patch(
+        "ckan.plugins.toolkit.get_action",
+        side_effect=_failing_package_update(dataset["id"], False),
+    ):
+        with pytest.raises(ValidationError):
+            get_action("approve_pending_dataset")(
+                context, {"dataset_id": dataset["id"]}
+            )
+    delete_layer_rw.assert_called_once_with(created)
+
+
+@mock.patch("ckanext.wri.logic.action.update.delete_layer_rw")
+@mock.patch(
+    "ckanext.wri.logic.action.update._approval_revision_from_db",
+    side_effect=RuntimeError("could not read the approval revision"),
+)
+@mock.patch("ckanext.wri.logic.action.update.create_layer_rw")
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_an_unknown_approval_outcome_keeps_resource_watch_objects(
+    mail_user, create_layer_rw, revision_from_db, delete_layer_rw
+):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _layer_pending_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    _store_layer_pending_dataset(dataset)
+    create_layer_rw.return_value = {
+        "url": "https://api.resourcewatch.org/v1/layer/created",
+        "rw_id": "created-layer",
+    }
+    with mock.patch(
+        "ckan.plugins.toolkit.get_action",
+        side_effect=_failing_package_update(dataset["id"], False),
+    ):
+        with pytest.raises(ValidationError):
+            get_action("approve_pending_dataset")(
+                context, {"dataset_id": dataset["id"]}
+            )
+    create_layer_rw.assert_called_once()
+    delete_layer_rw.assert_not_called()
+
+
 @mock.patch("ckan.plugins.toolkit.mail_user")
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
 def test_reserve_pending_approval_rejects_a_revision_that_already_changed(mail_user):

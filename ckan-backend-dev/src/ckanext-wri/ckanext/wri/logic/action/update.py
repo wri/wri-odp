@@ -283,6 +283,27 @@ APPROVAL_RESERVATION_TOKEN_KEY = "approval_reservation_token"
 APPROVAL_RESERVATION_SECONDS = 600
 
 
+def _approval_revision_from_db(package_id: str):
+    """Return the committed approval revision, or None when it cannot be read.
+
+    Package.get can serve plugin_data from the identity map. This column
+    query is what a failed approval uses to tell a committed write from one
+    that only flushed.
+    """
+    row = (
+        model.Session.query(model.Package.plugin_data)
+        .filter(model.Package.id == package_id)
+        .one_or_none()
+    )
+    plugin_data = row[0] if row else None
+    if not isinstance(plugin_data, dict):
+        return 0
+    try:
+        return int(plugin_data.get(APPROVAL_REVISION_KEY) or 0)
+    except (TypeError, ValueError):
+        return None
+
+
 def _approval_revision(package_id: str) -> int:
     package = model.Package.get(package_id)
     plugin_data = package.plugin_data if package is not None else None
@@ -1606,6 +1627,10 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
     created_rw_dataset_id = None
     created_layers = []
     try:
+        revision_before = _approval_revision_from_db(dataset_id)
+    except Exception:
+        revision_before = None
+    try:
         rw_id = pending_dataset.get("rw_id", None)
         is_layer = any(r.get("format") == "Layer" for r in pending_dataset["resources"])
         layer_filter = [r for r in pending_dataset["resources"] if r.get("connectorUrl")]
@@ -1680,16 +1705,32 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
         # committing. Clearing the reservation commits this session, so roll
         # the failed approval back before that cleanup.
         model.Session.rollback()
-        for created in created_layers:
-            try:
-                delete_layer_rw(created)
-            except Exception as cleanup_error:
-                log.error(cleanup_error)
-        if created_rw_dataset_id:
-            try:
-                delete_dataset_rw(created_rw_dataset_id)
-            except Exception as cleanup_error:
-                log.error(cleanup_error)
+        # A post-commit package_show failure raises after the dataset already
+        # references the new Resource Watch objects. Delete those only when a
+        # fresh read shows this approval did not commit. A failed read is not
+        # that proof.
+        committed = None
+        try:
+            model.Session.expire_all()
+            revision_after = _approval_revision_from_db(dataset_id)
+            if revision_before is None or revision_after is None:
+                committed = None
+            else:
+                committed = revision_after > revision_before
+        except Exception as read_error:
+            log.error(read_error)
+            committed = None
+        if committed is False:
+            for created in created_layers:
+                try:
+                    delete_layer_rw(created)
+                except Exception as cleanup_error:
+                    log.error(cleanup_error)
+            if created_rw_dataset_id:
+                try:
+                    delete_dataset_rw(created_rw_dataset_id)
+                except Exception as cleanup_error:
+                    log.error(cleanup_error)
         try:
             _clear_approval_reservation(dataset_id, reservation_token)
         except Exception as cleanup_error:
