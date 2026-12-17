@@ -1200,21 +1200,23 @@ def test_package_patch_does_not_mark_pending_after_approval_consumes_the_row(mai
         return result
 
     with mock.patch.object(PendingDatasets, "update", update_and_consume):
-        get_action("package_patch")(
-            {
-                "model": model,
-                "session": model.Session,
-                "user": editor["name"],
-            },
-            {
-                "id": dataset["id"],
-                "owner_org": organization["id"],
-                "title": "Approved during save",
-                "technical_notes": dataset["technical_notes"],
-                "maintainers": dataset["maintainers"],
-            },
-        )
+        with pytest.raises(ValidationError) as excinfo:
+            get_action("package_patch")(
+                {
+                    "model": model,
+                    "session": model.Session,
+                    "user": editor["name"],
+                },
+                {
+                    "id": dataset["id"],
+                    "owner_org": organization["id"],
+                    "title": "Approved during save",
+                    "technical_notes": dataset["technical_notes"],
+                    "maintainers": dataset["maintainers"],
+                },
+            )
 
+    assert "Save it again" in str(excinfo.value)
     live = get_action("package_show")({"ignore_auth": True}, {"id": dataset["id"]})
     assert live["approval_status"] == "approved"
     assert live["visibility_type"] == "public"
@@ -1346,6 +1348,175 @@ def test_package_patch_keeps_a_direct_visibility_change_while_pending(mail_user)
     )
     assert stored["package_data"]["title"] == "Still editing"
     assert stored["package_data"]["visibility_type"] == "private"
+
+
+def _approval_context(user_name):
+    return {
+        "model": model,
+        "session": model.Session,
+        "user": user_name,
+        "ignore_auth": True,
+    }
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_approval_does_not_apply_or_delete_a_pending_edit_saved_after_the_read(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    get_action("pending_dataset_create")(
+        context, {"package_id": dataset["id"], "package_data": dataset}
+    )
+    shown = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    edited = dict(dataset)
+    edited["title"] = "Saved during approval"
+    get_action("pending_dataset_update")(
+        context, {"package_id": dataset["id"], "package_data": edited}
+    )
+
+    stale = dict(dataset)
+    stale["advance_approval_revision"] = True
+    stale["pending_row_present"] = True
+    stale["pending_last_modified"] = shown["last_modified"]
+    stale["approval_status"] = "approved"
+    with pytest.raises(ValidationError) as excinfo:
+        get_action("old_package_update")(context, stale)
+
+    assert "approve it again" in str(excinfo.value)
+    live = get_action("package_show")(context, {"id": dataset["id"]})
+    assert live["title"] == "My dataset"
+    assert live["approval_status"] == "approved"
+    assert _approval_revision(dataset["id"]) == 0
+    stored = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "Saved during approval"
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_approval_deletes_only_the_pending_row_it_read(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    get_action("pending_dataset_create")(
+        context, {"package_id": dataset["id"], "package_data": dataset}
+    )
+    shown = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+
+    approved = dict(dataset)
+    approved["advance_approval_revision"] = True
+    approved["pending_row_present"] = True
+    approved["pending_last_modified"] = shown["last_modified"]
+    approved["approval_status"] = "approved"
+    get_action("old_package_update")(context, approved)
+
+    assert PendingDatasets.get(dataset["id"]) is None
+    assert _approval_revision(dataset["id"]) == 1
+    # The trailing delete uses the same timestamp. The row is already gone,
+    # and a newer save must not be required for this call to succeed.
+    deleted = get_action("pending_dataset_delete")(
+        context,
+        {
+            "package_id": dataset["id"],
+            "last_modified": shown["last_modified"],
+            "pending_row_present": True,
+        },
+    )
+    assert deleted["deleted"] is False
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_pending_dataset_delete_keeps_a_row_newer_than_the_approval_read(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    get_action("pending_dataset_create")(
+        context, {"package_id": dataset["id"], "package_data": dataset}
+    )
+    shown = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    edited = dict(dataset)
+    edited["title"] = "Saved during approval"
+    get_action("pending_dataset_update")(
+        context, {"package_id": dataset["id"], "package_data": edited}
+    )
+
+    deleted = get_action("pending_dataset_delete")(
+        context,
+        {
+            "package_id": dataset["id"],
+            "last_modified": shown["last_modified"],
+            "pending_row_present": True,
+        },
+    )
+    assert deleted["deleted"] is False
+    stored = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "Saved during approval"
+
+    deleted = get_action("pending_dataset_delete")(
+        context,
+        {
+            "package_id": dataset["id"],
+            "last_modified": stored["last_modified"],
+            "pending_row_present": True,
+        },
+    )
+    assert deleted["deleted"] is True
+    assert PendingDatasets.get(dataset["id"]) is None
+
+
+@mock.patch("ckan.plugins.toolkit.mail_user")
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_approve_pending_dataset_leaves_a_save_that_lands_after_the_read(mail_user):
+    sysadmin = factories.Sysadmin()
+    organization = factories.Organization()
+    dataset = _approved_dataset(organization["id"])
+    context = _approval_context(sysadmin["name"])
+    get_action("pending_dataset_create")(
+        context, {"package_id": dataset["id"], "package_data": dataset}
+    )
+    original_get = PendingDatasets.get
+
+    def get_then_save(package_id):
+        current = original_get(package_id)
+        if (
+            current
+            and package_id == dataset["id"]
+            and not get_then_save.saved
+        ):
+            get_then_save.saved = True
+            updated = dict(current["package_data"])
+            updated["title"] = "Saved during approval"
+            PendingDatasets.update(package_id, updated)
+        return current
+
+    get_then_save.saved = False
+    with mock.patch.object(PendingDatasets, "get", side_effect=get_then_save):
+        with pytest.raises(ValidationError) as excinfo:
+            get_action("approve_pending_dataset")(
+                context, {"dataset_id": dataset["id"]}
+            )
+
+    assert "approve it again" in str(excinfo.value)
+    live = get_action("package_show")(context, {"id": dataset["id"]})
+    assert live["title"] == "My dataset"
+    stored = get_action("pending_dataset_show")(
+        context, {"package_id": dataset["id"]}
+    )
+    assert stored["package_data"]["title"] == "Saved during approval"
 
 
 def _approval_revision(package_id):

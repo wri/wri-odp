@@ -9,7 +9,10 @@ import copy
 import logging
 import ckan.model as model
 from ckanext.wri.model.notification import Notification, notification_list_dictize
-from ckanext.wri.model.pending_datasets import PendingDatasets
+from ckanext.wri.model.pending_datasets import (
+    PendingDatasets,
+    pending_timestamps_match,
+)
 from ckanext.wri.logic.auth import schema
 from ckanext.wri.logic.action.rw_helpers import (
     create_dataset_rw,
@@ -241,6 +244,12 @@ APPROVAL_REVISION_KEY = "approval_revision"
 # signal: resource_update forwards the live dataset, which is already approved.
 ADVANCE_APPROVAL_REVISION_KEY = "advance_approval_revision"
 
+# The pending row approval read, and whether that read found a row. A save
+# that lands after the read changes last_modified. Approval applies and
+# deletes only when the row is still that one.
+PENDING_LAST_MODIFIED_KEY = "pending_last_modified"
+PENDING_ROW_PRESENT_KEY = "pending_row_present"
+
 
 def _approval_revision(package_id: str) -> int:
     package = model.Package.get(package_id)
@@ -261,6 +270,17 @@ def _bump_approval_revision(package) -> None:
         current = 0
     plugin_data[APPROVAL_REVISION_KEY] = current + 1
     package.plugin_data = plugin_data
+
+
+def _pop_request_marker(data_dict: DataDict, context: Context, key: str):
+    """Remove a call marker so validation cannot store it on the package."""
+    if isinstance(data_dict, dict) and key in data_dict:
+        if isinstance(context, dict):
+            context.pop(key, None)
+        return True, data_dict.pop(key)
+    if isinstance(context, dict) and key in context:
+        return True, context.pop(key)
+    return False, None
 
 
 def _consume_approval_revision_marker(context: Context, data_dict: DataDict) -> bool:
@@ -376,6 +396,14 @@ def _require_visibility_choice(visibility):
     return normalized
 
 
+def _pending_row(dataset_id):
+    return (
+        model.Session.query(PendingDatasets)
+        .filter(PendingDatasets.package_id == dataset_id)
+        .one_or_none()
+    )
+
+
 def _stored_pending_package_data(dataset_id):
     """Read the pending row on the caller's transaction.
 
@@ -383,16 +411,74 @@ def _stored_pending_package_data(dataset_id):
     package-row lock held around this metadata update. The dict is a copy so
     merging a patch cannot write through to the row before the save.
     """
-    pending = (
-        model.Session.query(PendingDatasets)
-        .filter(PendingDatasets.package_id == dataset_id)
-        .one_or_none()
-    )
+    pending = _pending_row(dataset_id)
     if pending is None:
         return None
     if isinstance(pending.package_data, dict):
         return dict(pending.package_data)
     return {}
+
+
+def _package_extra_value(package_id: str, key: str):
+    extra = (
+        model.Session.query(model.PackageExtra)
+        .filter_by(package_id=package_id, key=key)
+        .first()
+    )
+    if extra is None:
+        return None
+    return extra.value
+
+
+def _set_pending_visibility(dataset_id, visibility) -> None:
+    """Keep the pending row on the visibility a direct write just stored.
+
+    Approval applies the pending row. Leaving the old visibility there would
+    publish it over the direct change the live dataset is keeping.
+    """
+    pending = _pending_row(dataset_id)
+    if pending is None or not isinstance(pending.package_data, dict):
+        return
+    package_data = dict(pending.package_data)
+    package_data["visibility_type"] = visibility
+    pending.package_data = package_data
+
+
+def _pending_edit_is_current(dataset_id, row_was_present, expected_last_modified):
+    pending = _pending_row(dataset_id)
+    if not row_was_present:
+        return pending is None
+    if pending is None:
+        return False
+    return pending_timestamps_match(pending.last_modified, expected_last_modified)
+
+
+def _reject_stale_approval(dataset_id, row_was_present, expected_last_modified):
+    if _pending_edit_is_current(dataset_id, row_was_present, expected_last_modified):
+        return
+    model.Session.rollback()
+    raise ValidationError(
+        _(
+            "This dataset was edited while it was being approved. "
+            "Review the latest version and approve it again."
+        )
+    )
+
+
+def _delete_approved_pending_row(dataset_id, row_was_present, expected_last_modified):
+    """Drop the row this approval applied, once the package write is ready.
+
+    The package-row lock is already held. A save that changed the row after
+    the read fails the check above and never reaches this delete.
+    """
+    if not row_was_present:
+        return
+    pending = _pending_row(dataset_id)
+    if pending is None:
+        return
+    if not pending_timestamps_match(pending.last_modified, expected_last_modified):
+        return
+    model.Session.delete(pending)
 
 
 # package_search serves the indexed document. A single Solr blip should not
@@ -452,49 +538,18 @@ def _index_committed_visibility(dataset_id, metadata_context) -> None:
     ) from last_error
 
 
-def _package_extra_value(package_id: str, key: str):
-    extra = (
-        model.Session.query(model.PackageExtra)
-        .filter_by(package_id=package_id, key=key)
-        .first()
-    )
-    if extra is None:
-        return None
-    return extra.value
-
-
-def _set_pending_visibility(dataset_id, visibility) -> None:
-    """Keep the pending row on the visibility a direct write just stored.
-
-    Approval applies the pending row. Leaving the old visibility there would
-    publish it over the direct change the live dataset is keeping.
-    """
-    pending = (
-        model.Session.query(PendingDatasets)
-        .filter(PendingDatasets.package_id == dataset_id)
-        .one_or_none()
-    )
-    if pending is None or not isinstance(pending.package_data, dict):
-        return
-    package_data = dict(pending.package_data)
-    package_data["visibility_type"] = visibility
-    pending.package_data = package_data
-
-
 def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibility):
     """Mark the live dataset pending after its pending row has been saved.
 
-    An approval is left untouched. That is a revision change, a deleted pending
-    row, or a live dataset that is no longer pending when its status or
-    visibility differ from the snapshot. An approval can apply the pending row
-    and leave the dataset approved with the same visibility; the revision is
-    what shows that the row was consumed.
+    An approval that consumed this row is not reported as a saved edit. The
+    row is gone. A revision change that left the row in place is a newer edit
+    than the one approval applied, so the dataset goes back to pending.
 
-    Another pending save is not an approval. Both requests can read the same
-    approved snapshot, the later one can store a private payload, and the
-    earlier one can mark the live dataset pending and public. Skipping here
-    would leave that dataset public. The visibility written is the one on the
-    pending row now, which is the latest saved edit.
+    A live dataset that left the pending state is left untouched. Another
+    pending save is not an approval. Both requests can read the same approved
+    snapshot, the later one can store a private payload, and the earlier one
+    can mark the live dataset pending and public. The visibility written is
+    the one on the pending row now, which is the latest saved edit.
 
     A direct write can change live visibility while the dataset stays pending,
     for example an admin patch. That visibility is not on the pending row.
@@ -516,13 +571,24 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     }
     _lock_dataset_row(dataset_id)
     current = tk.get_action("package_show")(metadata_context, {"id": dataset_id})
-    if _approval_revision(dataset_id) != snapshot.get("approval_revision"):
-        model.Session.rollback()
-        return
     stored = _stored_pending_package_data(dataset_id)
     if stored is None:
         model.Session.rollback()
-        return
+        raise tk.ValidationError(
+            _(
+                "This dataset was approved while the edit was being saved. "
+                "Save it again."
+            )
+        )
+    if _approval_revision(dataset_id) != snapshot.get("approval_revision"):
+        # Approval committed and did not take this row. Judge the edit against
+        # the dataset as it is now, or the old snapshot looks like a direct
+        # visibility change and the edit stays out of the queue.
+        snapshot = {
+            "approval_status": current.get("approval_status"),
+            "visibility_type": current.get("visibility_type"),
+            "approval_revision": _approval_revision(dataset_id),
+        }
     status_changed = current.get("approval_status") != snapshot.get("approval_status")
     visibility_changed = (
         current.get("visibility_type") != snapshot.get("visibility_type")
@@ -585,8 +651,8 @@ def package_patch(context: Context, data_dict: DataDict):
     except Exception as e:
         raise tk.ValidationError(str(e))
     
-    # What this request observed. The pending row is re-read under the lock
-    # below, so this snapshot is not the document that gets saved.
+    # What this request observed. A direct visibility change after this read
+    # has to stay, including one that lands before the lock below.
     dataset_details = tk.get_action("package_show")(context, {"id": dataset_id})
     snapshot = {
         "approval_status": dataset_details.get("approval_status"),
@@ -862,6 +928,12 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
     # Read this before package_show. Showing a dataset with applications
     # clears other context flags, and validation must not store the marker.
     advance_approval_revision = _consume_approval_revision_marker(context, data_dict)
+    pending_row_sent, pending_row_present = _pop_request_marker(
+        data_dict, context, PENDING_ROW_PRESENT_KEY
+    )
+    pending_stamp_sent, pending_last_modified = _pop_request_marker(
+        data_dict, context, PENDING_LAST_MODIFIED_KEY
+    )
     model = context["model"]
     name_or_id = data_dict.get("id") or data_dict.get("name")
     if name_or_id is None:
@@ -876,6 +948,16 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
     # check and its write.
     _lock_dataset_row(pkg.id)
     context["package"] = pkg
+    # The row approval read has to still be the one about to be applied.
+    # A save in between changed last_modified; applying this payload and
+    # deleting the row would drop that save after it had already succeeded.
+    if advance_approval_revision and (pending_row_sent or pending_stamp_sent):
+        row_was_present = (
+            bool(pending_row_present) if pending_row_sent else True
+        )
+        _reject_stale_approval(pkg.id, row_was_present, pending_last_modified)
+    else:
+        row_was_present = False
 
     wri_validators.validate_approved_tags(context, data_dict)
 
@@ -976,6 +1058,10 @@ def old_package_update(context: Context, data_dict: DataDict) -> ActionResult.Pa
     # including when status and visibility stay the same.
     if advance_approval_revision:
         _bump_approval_revision(pkg)
+        if pending_row_sent or pending_stamp_sent:
+            _delete_approved_pending_row(
+                pkg.id, row_was_present, pending_last_modified
+            )
 
     if not context.get("defer_commit"):
         model.repo.commit()
@@ -1066,12 +1152,21 @@ def old_package_patch(context: Context, data_dict: DataDict) -> ActionResult.Pac
 def approve_pending_dataset(context: Context, data_dict: DataDict):
     dataset_id = data_dict.get("dataset_id")
     context["for_approval"] = True
-    # Fetch Pending Dataset Information
+    # Fetch Pending Dataset Information. last_modified is the row this
+    # approval read. package_update refuses to apply or delete a different row.
+    pending_last_modified = None
+    pending_row_present = False
     try:
-        pending_dataset_dict = tk.get_action("pending_dataset_show")(
+        pending_shown = tk.get_action("pending_dataset_show")(
             context, {"package_id": dataset_id}
-        )["package_data"]
-    except:
+        )
+        pending_dataset_dict = pending_shown.get("package_data")
+        if pending_dataset_dict:
+            pending_last_modified = pending_shown.get("last_modified")
+            pending_row_present = True
+        else:
+            pending_dataset_dict = None
+    except Exception:
         pending_dataset_dict = None
 
     if pending_dataset_dict:
@@ -1098,6 +1193,8 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
     # approved again. This marker is what distinguishes that call from a
     # resource edit, which forwards the same status.
     pending_dataset[ADVANCE_APPROVAL_REVISION_KEY] = True
+    pending_dataset[PENDING_ROW_PRESENT_KEY] = pending_row_present
+    pending_dataset[PENDING_LAST_MODIFIED_KEY] = pending_last_modified
 
     initial_dataset = tk.get_action("package_show")(context, {"id": dataset_id})
     initial_resources_without_layer = [
@@ -1228,8 +1325,16 @@ def approve_pending_dataset(context: Context, data_dict: DataDict):
             raise Exception("Error in sending issue/comment notification")
 
     # Delete Pending Dataset
+    # package_update already deleted the row it applied. This call is the
+    # gap after that commit: it deletes only that same row, so a save that
+    # landed in the gap is left in place.
     delete_data = tk.get_action("pending_dataset_delete")(
-        {"ignore_auth": True}, {"package_id": dataset_id}
+        {"ignore_auth": True},
+        {
+            "package_id": dataset_id,
+            "last_modified": pending_last_modified,
+            "pending_row_present": pending_row_present,
+        },
     )
 
     if delete_data:

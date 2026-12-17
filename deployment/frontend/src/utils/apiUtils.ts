@@ -2198,8 +2198,14 @@ export async function approvePendingDataset(datasetId: string, session: Session)
     if (!data.success && data.error)
         throw Error(JSON.stringify(data.error).concat('pending_dataset_show'));
 
+    // The row this approval read. A save that lands before the update changes
+    // last_modified, and the update then refuses to apply this older copy.
+    let pendingLastModified: string | null = null;
+    let pendingRowPresent = false;
     let submittedDataset: WriDataset;
     if (data.result && Object.keys(data.result.package_data).length > 0) {
+        pendingLastModified = data.result.last_modified;
+        pendingRowPresent = true;
         submittedDataset = data.result.package_data;
         submittedDataset.approval_status = 'approved';
         submittedDataset.draft = false;
@@ -2363,6 +2369,8 @@ export async function approvePendingDataset(datasetId: string, session: Session)
         body: JSON.stringify({
             ...submittedDataset,
             advance_approval_revision: true,
+            pending_last_modified: pendingLastModified,
+            pending_row_present: pendingRowPresent,
         }),
     });
     const dataset = (await datasetRes.json()) as CkanResponse<WriDataset>;
@@ -2433,9 +2441,15 @@ export async function approvePendingDataset(datasetId: string, session: Session)
         }
     }
 
+    // The update already deleted the row it applied. Passing the timestamp
+    // it read means a save that landed after that update is not deleted.
     const deleteResponse = await fetch(`${env.CKAN_URL}/api/3/action/pending_dataset_delete`, {
         method: 'POST',
-        body: JSON.stringify({ package_id: datasetId }),
+        body: JSON.stringify({
+            package_id: datasetId,
+            last_modified: pendingLastModified,
+            pending_row_present: pendingRowPresent,
+        }),
         headers: {
             Authorization: `${env.SYS_ADMIN_API_KEY}`,
             'Content-Type': 'application/json',
