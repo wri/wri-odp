@@ -270,7 +270,7 @@ export default function DatasetV2Content({
     const methodologyContentHtml = sanitizeRichText(stripCmsTypography(methodologyHtml));
     const citationContentHtml = stripCmsTypography(citationHtml);
     const useCasesContentHtml = sanitizeRichText(stripCmsTypography(useCasesHtml));
-    const releaseNotesContentHtml = stripCmsTypography(releaseNotesHtml);
+    const releaseNotesContentHtml = sanitizeRichText(stripCmsTypography(releaseNotesHtml));
     const additionalReadingLinks = getAdditionalReadingLinks(dataset);
 
     const cautionsText = stripHtmlToText(dataset.cautions);
@@ -288,7 +288,7 @@ export default function DatasetV2Content({
         hasValue(useCasesContentHtml) ||
         hasValue(dataset.technical_notes);
     const hasRelatedDatasets = hasDatasetKeywords(dataset) || hasValue(relatedDatasets);
-    const hasReleaseNotes = hasValue(releaseNotesHtml);
+    const hasReleaseNotes = hasValue(releaseNotesContentHtml);
     const hasAdditionalMetadataSection = hasAdditionalMetadata(dataset);
 
     const sectionItems = [

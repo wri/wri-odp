@@ -6,6 +6,7 @@ import { Tab } from '@headlessui/react';
 import { BookOpenIcon } from '@heroicons/react/24/outline';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import classNames from '@/utils/classnames';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import { env } from '@/env.mjs';
 import { type Resource } from '@/interfaces/dataset.interface';
 import {
@@ -104,6 +105,9 @@ function OpenInModal({
         { name: 'Python' },
         { name: 'R' },
     ];
+    const advancedApiUsageHtml = datafile.advanced_api_usage
+        ? resourceAdvancedApiUsageHtml(datafile.advanced_api_usage, datafile.id)
+        : '';
     return (
         <Modal open={open} setOpen={setOpen} className="max-w-[64rem]">
             <div className="flex flex-col gap-y-4 p-5 font-acumin">
@@ -131,7 +135,7 @@ function OpenInModal({
                                 )}
                             </Tab>
                         ))}
-                        {datafile.advanced_api_usage && (
+                        {advancedApiUsageHtml && (
                             <Tab key="Usecases" as={Fragment}>
                                 {({ selected }: { selected: boolean }) => (
                                     <button
@@ -176,14 +180,9 @@ function OpenInModal({
                                 getSnippetFn={getRSnippet}
                             />
                         </Tab.Panel>
-                        {datafile.advanced_api_usage && (
+                        {advancedApiUsageHtml && (
                             <Tab.Panel as="div" className="py-6 overflow-clip">
-                                <AdvancedApiUsage
-                                    advancedApiUsage={
-                                        datafile.advanced_api_usage
-                                    }
-                                    datafileId={datafile.id}
-                                />
+                                <AdvancedApiUsage html={advancedApiUsageHtml} />
                             </Tab.Panel>
                         )}
                     </Tab.Panels>
@@ -193,22 +192,24 @@ function OpenInModal({
     );
 }
 
-const AdvancedApiUsage = ({
-    advancedApiUsage,
-    datafileId,
-}: {
-    advancedApiUsage: string;
-    datafileId: string;
-}) => {
-    const [highlighted, setHighlighted] = useState(false);
-    const divRef = useRef<HTMLDivElement | null>(null);
+function resourceAdvancedApiUsageHtml(advancedApiUsage: string, datafileId: string) {
     let publicCkanUrl = env.NEXT_PUBLIC_CKAN_URL;
     publicCkanUrl = publicCkanUrl.endsWith('/')
         ? publicCkanUrl.slice(0, -1)
         : publicCkanUrl;
+    const ckanResourcGetUrl = `${publicCkanUrl}/api/3/action/resource_show?id=${encodeURIComponent(
+        datafileId
+    )}`;
+    // Substitute the trusted resource URL before sanitizing so {% DATAFILE_URL %}
+    // survives inside links, then drop scripts and event handlers.
+    return sanitizeRichText(
+        advancedApiUsage.replaceAll('{% DATAFILE_URL %}', ckanResourcGetUrl)
+    );
+}
 
-    const ckanBaseUrl = `${publicCkanUrl}/api/3/action`;
-    const ckanResourcGetUrl = `${ckanBaseUrl}/resource_show?id=${datafileId}`;
+const AdvancedApiUsage = ({ html }: { html: string }) => {
+    const [highlighted, setHighlighted] = useState(false);
+    const divRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
         if (!highlighted && divRef.current) {
@@ -222,10 +223,7 @@ const AdvancedApiUsage = ({
                 ref={divRef}
                 className="prose w-full max-w-7xl prose-sm prose-a:text-wri-green prose-pre:bg-pre-code prose-pre:text-black prose-pre:text-base"
                 dangerouslySetInnerHTML={{
-                    __html: advancedApiUsage.replaceAll(
-                        '{% DATAFILE_URL %}',
-                        ckanResourcGetUrl
-                    ),
+                    __html: html,
                 }}
             ></div>
         </div>

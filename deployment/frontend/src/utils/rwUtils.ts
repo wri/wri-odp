@@ -133,3 +133,19 @@ export async function editLayerRw(r: ResourceFormType) {
     }
     return r;
 }
+
+export async function deleteDatasetRw(datasetId: string) {
+    const datasetRes = await fetch(
+        `https://api.resourcewatch.org/v1/dataset/${datasetId}`,
+        {
+            method: 'DELETE',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${env.RW_API_KEY}`,
+            },
+        }
+    );
+    const datasetRw = (await datasetRes.json()) as RwResponse;
+    if (isRwError(datasetRw)) throw new Error(JSON.stringify(datasetRw.errors));
+    return datasetRw;
+}

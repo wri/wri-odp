@@ -639,8 +639,14 @@ def pending_dataset_show(context: Context, data_dict: DataDict):
         if pending_dataset and pending_dataset.get("package_data"):
             package_data = pending_dataset["package_data"]
             if package_data.get("groups", None) is not None:
+                # A saved edit may name a group by id only. group_show accepts
+                # either, and an id of None fails the read that review and
+                # approval both start with.
                 _groups = [
-                    tk.get_action("group_show")(context, {"id": group.get("name")})
+                    tk.get_action("group_show")(
+                        context,
+                        {"id": group.get("name") or group.get("id")},
+                    )
                     for group in package_data.get("groups")
                 ]
                 groups = [

@@ -2,6 +2,7 @@ import Loading from '@/components/_shared/Loading';
 import { Accordion } from '@/components/dashboard/datasets/admin/Accordion';
 import { type WriDataset } from '@/schema/ckan.schema';
 import { api } from '@/utils/api';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import { ClockIcon } from '@heroicons/react/24/outline';
 
 export function Versioning({
@@ -106,6 +107,8 @@ function ReleaseNotesCard({
         });
     }
 
+    const releaseNotesHtml = sanitizeRichText(releaseNotes);
+
     return (
         <div>
             <Accordion
@@ -121,7 +124,7 @@ function ReleaseNotesCard({
                 <div
                     className="prose max-w-none prose-sm prose-a:text-wri-green min-h-[100px]"
                     dangerouslySetInnerHTML={{
-                        __html: releaseNotes ?? '',
+                        __html: releaseNotesHtml,
                     }}
                 ></div>
             </Accordion>

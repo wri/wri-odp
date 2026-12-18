@@ -401,6 +401,21 @@ def resource_cross_fields(context: Context, data_dict: dict):
 
     return True
 
+def _existing_package(context: Context, data_dict: dict):
+    """The package named by data_dict['id'], if that dataset already exists.
+
+    package_create forwards a caller-supplied id, so the id on its own does
+    not mean this write is an update.
+    """
+    package_id = data_dict.get("id")
+    if not isinstance(package_id, str) or not package_id:
+        return None
+    model = context.get("model")
+    if model is None:
+        import ckan.model as model
+    return model.Package.get(package_id)
+
+
 def dataset_cross_fields(context: Context, data_dict: dict):
     """
     Enforce cross-field rules that are easier to validate at the action level:
@@ -449,8 +464,26 @@ def dataset_cross_fields(context: Context, data_dict: dict):
     except Invalid as e:
         raise tk.ValidationError({"maintainers": str(e)})
 
-    # RW dataset rules
-    if data_dict.get("rw_dataset"):
+    # RW dataset rules. connectorType, provider, connectorUrl and tableName are
+    # not dataset schema fields: package_show does not return them, and a later
+    # approval or pending-status write of a dataset that is already RW must
+    # still be able to save the package. package_create also accepts a
+    # caller-supplied id, so an id skips the rule only when that package
+    # already exists and is already RW. Turning a regular dataset into an RW
+    # dataset still requires the connector fields. A caller who sends one of
+    # the connector fields still has to satisfy the rule.
+    connector_keys = ("connectorType", "provider", "connectorUrl", "tableName")
+    existing_package = (
+        _existing_package(context, data_dict) if data_dict.get("rw_dataset") else None
+    )
+    stored_rw = ""
+    if existing_package is not None and existing_package.extras is not None:
+        stored_rw = existing_package.extras.get("rw_dataset", "")
+    already_rw = str(stored_rw).strip().lower() == "true"
+    if data_dict.get("rw_dataset") and (
+        not already_rw
+        or any(key in data_dict for key in connector_keys)
+    ):
         connector_type = data_dict.get("connectorType")
         provider = data_dict.get("provider")
         connector_url = data_dict.get("connectorUrl")

@@ -39,6 +39,7 @@ export function About({
     };
     const notesHtml = sanitizeRichText(dataset.notes);
     const reasonForAddingHtml = sanitizeRichText(dataset.reason_for_adding);
+    const restrictionsHtml = sanitizeRichText(dataset.restrictions);
     const topics =
         dataset.groups?.filter((group) => group.type === 'group') ?? [];
     //@ts-ignore
@@ -259,7 +260,7 @@ export function About({
                             </TextWithReadMore>
                         </div>
                     )}
-                    {dataset?.restrictions && (
+                    {restrictionsHtml && (
                         <div>
                             <h3
                                 className={`font-acumin text-base font-normal w-fit text-black ${highlighted(
@@ -279,7 +280,7 @@ export function About({
                                 <div
                                     className="prose max-w-none prose-sm prose-a:text-wri-green"
                                     dangerouslySetInnerHTML={{
-                                        __html: dataset?.restrictions ?? '',
+                                        __html: restrictionsHtml,
                                     }}
                                 ></div>
                             </TextWithReadMore>

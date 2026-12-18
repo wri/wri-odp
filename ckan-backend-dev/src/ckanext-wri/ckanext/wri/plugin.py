@@ -42,6 +42,8 @@ from ckanext.wri.logic.action.update import (
     notification_bulk_update,
     issue_delete,
     approve_pending_dataset,
+    reserve_pending_approval,
+    release_pending_approval,
     package_patch,
     resource_update,
     old_package_patch,
@@ -212,6 +214,8 @@ class WriPlugin(plugins.SingletonPlugin):
             "pending_dataset_create": auth.pending_dataset_create,
             "pending_dataset_show": auth.pending_dataset_show,
             "pending_dataset_update": auth.pending_dataset_update,
+            "reserve_pending_approval": auth.reserve_pending_approval,
+            "release_pending_approval": auth.release_pending_approval,
             "pending_dataset_delete": auth.pending_dataset_delete,
             "package_update": auth.package_update,
             "package_collaborator_list": auth.package_collaborator_list,
@@ -297,6 +301,8 @@ class WriPlugin(plugins.SingletonPlugin):
             "package_collaborator_list_wri": package_collaborator_list_wri,
             "resource_location_search": resource_search,
             "approve_pending_dataset": approve_pending_dataset,
+            "reserve_pending_approval": reserve_pending_approval,
+            "release_pending_approval": release_pending_approval,
             "package_create": package_create,
             "old_package_create": old_package_create,
             "package_patch": package_patch,
@@ -439,6 +445,13 @@ class WriPlugin(plugins.SingletonPlugin):
             model = context['model']
             original_timestamp = context.get('original_metadata_modified')
             if original_timestamp:
+                from ckanext.wri.logic.action.update import (
+                    _metadata_modified_datetime,
+                )
+
+                original_timestamp = _metadata_modified_datetime(
+                    original_timestamp
+                )
                 model.Session.query(model.Package).filter_by(
                     id=pkg_dict['id']
                 ).update({"metadata_modified": original_timestamp})

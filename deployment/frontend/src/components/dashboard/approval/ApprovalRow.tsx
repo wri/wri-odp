@@ -18,6 +18,7 @@ import {
 } from '@/components/_shared/Table';
 import { type WriDataset } from '@/schema/ckan.schema';
 import { formatDate, formatDiff } from '@/utils/general';
+import { sanitizeRichText } from '@/utils/sanitizeRichText';
 import Spinner from '@/components/_shared/Spinner';
 
 import { match, P } from 'ts-pattern';
@@ -54,6 +55,41 @@ function matchesAnyPattern(item: string): boolean {
     return patterns.some((pattern) => pattern.test(item));
 }
 
+// Display labels and raw keys for fields the editor stores as HTML.
+// Every other diff string, including an invented field name, is text.
+const RICH_TEXT_DIFF_KEYS = new Set([
+    'notes',
+    'Description',
+    'cautions',
+    'Cautions',
+    'methodology',
+    'Methodology',
+    'usecases',
+    'Advanced API Usage',
+    'restrictions',
+    'Restrictions',
+    'reason_for_adding',
+    'Reason for adding',
+    'release_notes',
+    'release notes',
+    'Release Notes',
+]);
+
+function renderDiffString(value: string, key: string) {
+    if (key === 'spatial_type' || key === 'Update Frequency') {
+        return <span className="capitalize">{value}</span>;
+    }
+    if (RICH_TEXT_DIFF_KEYS.has(key)) {
+        return (
+            <div
+                className="prose max-w-none prose-sm prose-a:text-wri-green"
+                dangerouslySetInnerHTML={{ __html: sanitizeRichText(value) }}
+            />
+        );
+    }
+    return <div className="whitespace-pre-wrap break-words">{value}</div>;
+}
+
 // a function that will return this following keys and value from Wridataset object
 function filteredDataset(dataset: WriDataset) {
     return [
@@ -76,7 +112,6 @@ function filteredDataset(dataset: WriDataset) {
         {
             title: 'Release Notes',
             description: dataset?.release_notes ?? '',
-            isHtml: true,
         },
     ];
 }
@@ -162,11 +197,7 @@ function FormatNewValue(
         .with('notspecified', () => <span>Not specified</span>)
         .with(P.union('null', '', 'none'), () => <span>Not specified</span>)
         .with(P.boolean, (v) => <span>{v ? 'True' : 'False'}</span>)
-        .with(P.string, (value) => {
-            if (key === 'spatial_type' || key === 'Update Frequency')
-                return <span className="capitalize">{value}</span>;
-            return <div dangerouslySetInnerHTML={{ __html: value }}></div>;
-        })
+        .with(P.string, (value) => renderDiffString(value, key))
         .with(null, () => <span>Not specified</span>)
         .with(P.array(P.nullish), () => <span>Not specified</span>)
         .with(P.number, (value) => <span>{value}</span>)
@@ -438,19 +469,13 @@ function SubCardProfile({
                                             <TableCell className="font-acumin text-xs font-normal text-black">
                                                 {key.title}
                                             </TableCell>
-                                            <TableCell className="font-acumin text-xs font-normal text-black">
-                                                {!key.isHtml ? (
-                                                    key.description
-                                                ) : (
-                                                    <div
-                                                        className="prose max-w-none prose-sm pr-8 text-justify prose-a:text-wri-green"
-                                                        dangerouslySetInnerHTML={{
-                                                            __html:
-                                                                key?.description ??
-                                                                '',
-                                                        }}
-                                                    ></div>
-                                                )}
+                                            <TableCell className="font-acumin text-xs font-normal text-black whitespace-pre-wrap break-words">
+                                                {key.title === 'Release Notes'
+                                                    ? renderDiffString(
+                                                          key.description,
+                                                          key.title
+                                                      )
+                                                    : key.description}
                                             </TableCell>
                                         </TableRow>
                                     );

@@ -177,9 +177,137 @@ def pending_dataset_show(context: Context, data_dict: DataDict) -> AuthResult:
         }
 
 
+def _owner_org_change(context: Context, package, package_data):
+    """Return an auth failure when package_data moves the dataset to another org.
+
+    Same organization, whether referenced by id or name, is not a change. A
+    real change has to pass the installed package_owner_org_update auth:
+    approval later writes owner_org with auth ignored.
+    """
+    if not isinstance(package_data, dict) or "owner_org" not in package_data:
+        return None
+    owner_org = package_data.get("owner_org")
+    if owner_org is None or owner_org == "":
+        proposed_id = None
+    elif not isinstance(owner_org, str):
+        return {"success": False, "msg": tk._("owner_org is invalid")}
+    else:
+        org = context["model"].Group.get(owner_org)
+        if org is None or not org.is_organization:
+            return {"success": False, "msg": tk._("Organization was not found")}
+        proposed_id = org.id
+    if proposed_id == package.owner_org:
+        return None
+    tk.check_access(
+        "package_owner_org_update",
+        context,
+        {"id": package.id, "organization_id": proposed_id},
+    )
+    return None
+
+
+def _authorize_package_update(context: Context, package) -> None:
+    """Run package_update auth with the visibility stored on the dataset.
+
+    Passing only the id makes that check treat a private or draft dataset as
+    public, so a creator or editor collaborator who can save the pending edit
+    cannot reserve or release the approval.
+    """
+    auth_dict = {"id": package.id}
+    visibility = package.extras.get("visibility_type") if package.extras is not None else None
+    if isinstance(visibility, str) and visibility:
+        auth_dict["visibility_type"] = visibility
+    tk.check_access("package_update", dict(context, package=package), auth_dict)
+
+
+def reserve_pending_approval(context: Context, data_dict: DataDict) -> AuthResult:
+    dataset_id = data_dict.get("dataset_id") or data_dict.get("id")
+    if not isinstance(dataset_id, str) or not dataset_id:
+        return {"success": False, "msg": tk._("dataset_id is required")}
+    package = context["model"].Package.get(dataset_id)
+    if package is None:
+        return {"success": False, "msg": tk._("Dataset not found")}
+    _authorize_package_update(context, package)
+    return {"success": True}
+
+
+def release_pending_approval(context: Context, data_dict: DataDict) -> AuthResult:
+    return reserve_pending_approval(context, data_dict)
+
+
 def pending_dataset_update(context: Context, data_dict: DataDict) -> AuthResult:
-    print("CHECKING PENDING DATASET UPDATE AUTH", flush=True)
-    return tk.check_access("package_update", context, data_dict)
+    # Authorize the dataset being written, not a caller-supplied id. package_update
+    # reads id, and package_data can contain any other package id.
+    package_id = data_dict.get("package_id")
+    if not isinstance(package_id, str) or not package_id:
+        return {"success": False, "msg": tk._("package_id is required")}
+
+    package = context["model"].Package.get(package_id)
+    if package is None:
+        return {"success": False, "msg": tk._("Dataset not found")}
+
+    # Run the installed package_update chain for this dataset. That includes
+    # this extension's visibility rules and any other plugin chained onto
+    # package_update. The stored visibility is what that chain already uses;
+    # package_data must not be able to choose a different one.
+    # Approval later applies this payload with auth ignored. package_update
+    # appends applications onto groups before that write, so both lists are
+    # checked here. _check_group_auth rejects a group the editor cannot manage,
+    # and skips the groups the dataset already has only when context carries
+    # the package. A copy keeps that package out of the caller's context.
+    # check_access returns True, and this auth function has to return a dict.
+    auth_dict = {"id": package.id}
+    package_data = data_dict.get("package_data")
+    if isinstance(package_data, dict) and (
+        "groups" in package_data or package_data.get("applications")
+    ):
+        groups = package_data.get("groups") or []
+        applications = package_data.get("applications") or []
+        applications_ok = isinstance(applications, list) and all(
+            isinstance(item, dict) for item in applications
+        )
+        if not isinstance(groups, list) or not applications_ok:
+            return {
+                "success": False,
+                "msg": tk._("User %s not authorized to edit these groups")
+                % str(context.get("user")),
+            }
+        auth_dict["groups"] = groups + applications
+        # _check_group_auth resolves id first, but pending_dataset_show and
+        # approval load whatever name refers to, so both must be the same group.
+        for group_ref in auth_dict["groups"]:
+            if not isinstance(group_ref, dict):
+                continue
+            group_id = group_ref.get("id")
+            group_name = group_ref.get("name")
+            if group_id and group_name:
+                by_id = context["model"].Group.get(group_id)
+                by_name = context["model"].Group.get(group_name)
+                if by_id is None or by_name is None or by_id.id != by_name.id:
+                    return {
+                        "success": False,
+                        "msg": tk._("Group id and name must identify the same group"),
+                    }
+    visibility = package.extras.get("visibility_type") if package.extras is not None else None
+    if isinstance(visibility, str) and visibility:
+        auth_dict["visibility_type"] = visibility
+    # _package_update returns before _check_group_auth for the dataset creator
+    # and for an editor collaborator. Approval applies this payload with auth
+    # ignored, so the merged groups have to be checked again once dataset
+    # authorization has succeeded. The package lets groups the dataset already
+    # has through, and stays out of the caller's context.
+    auth_context = dict(context, package=package)
+    tk.check_access("package_update", auth_context, auth_dict)
+    if not _check_group_auth(auth_context, auth_dict):
+        return {
+            "success": False,
+            "msg": tk._("User %s not authorized to edit these groups")
+            % str(context.get("user")),
+        }
+    owner_org_error = _owner_org_change(context, package, package_data)
+    if owner_org_error:
+        return owner_org_error
+    return {"success": True}
 
 def pending_dataset_delete(context: Context, data_dict: DataDict) -> AuthResult:
     return tk.check_access("package_delete", context, data_dict)

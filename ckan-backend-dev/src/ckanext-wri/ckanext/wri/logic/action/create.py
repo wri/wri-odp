@@ -260,7 +260,18 @@ def pending_dataset_create(context: Context, data_dict: DataDict):
     pending_dataset = None
 
     try:
+        # Same package-row lock and reservation as pending_dataset_update, so
+        # a first pending save cannot land while approval is writing layers.
+        from ckanext.wri.logic.action.update import (
+            _lock_dataset_row,
+            _reject_save_during_approval,
+        )
+
+        _lock_dataset_row(package_id)
+        _reject_save_during_approval(package_id)
         pending_dataset = PendingDatasets.create(package_id, package_data)
+    except tk.ValidationError:
+        raise
     except Exception as _e:
         log.error(_e)
         try:

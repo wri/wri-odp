@@ -1,3 +1,4 @@
+import datetime
 import logging
 from typing import Optional
 import sqlalchemy
@@ -12,6 +13,39 @@ from .sql_context import sql_session_scope
 
 
 log = logging.getLogger(__name__)
+
+
+def pending_timestamps_match(stored, expected) -> bool:
+    """Whether two pending-row timestamps are the same moment.
+
+    Approval reads last_modified and sends it back later, sometimes as a
+    datetime and sometimes as the string the API returned. A newer save must
+    not look like the row approval read.
+    """
+    return _normalize_timestamp(stored) == _normalize_timestamp(expected)
+
+
+def _normalize_timestamp(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime.datetime):
+        if value.tzinfo is not None:
+            value = value.replace(tzinfo=None)
+        return value.strftime("%Y-%m-%d %H:%M:%S.%f")
+    text = str(value).strip()
+    if text.endswith("Z"):
+        text = text[:-1]
+    text = text.replace("T", " ")
+    if len(text) > 6 and text[-6] in "+-" and text[-3] == ":":
+        text = text[:-6].strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.datetime.strptime(text, fmt).strftime(
+                "%Y-%m-%d %H:%M:%S.%f"
+            )
+        except ValueError:
+            continue
+    return text
 
 
 pending_datasets = sqlalchemy.Table(
@@ -123,6 +157,37 @@ class PendingDatasets(object):
             else:
                 log.error(_(f"Pending Dataset not found: {package_id}"))
                 return
+
+    @classmethod
+    def delete_if_current(cls, package_id, expected_last_modified, row_was_present):
+        """Delete the row approval read, and leave a newer save in place.
+
+        The package row is locked so a save cannot change the pending row
+        between this compare and the delete. No row at read time deletes
+        nothing: a save that created one since then has to stay.
+        """
+        import ckan.model as model
+
+        with sql_session_scope() as session:
+            locked = (
+                session.query(model.Package.id)
+                .filter(model.Package.id == package_id)
+                .with_for_update()
+                .one_or_none()
+            )
+            if locked is None or not row_was_present:
+                return False
+            pending_dataset = (
+                session.query(PendingDatasets)
+                .filter(PendingDatasets.package_id == package_id)
+                .one_or_none()
+            )
+            if pending_dataset is None or not pending_timestamps_match(
+                pending_dataset.last_modified, expected_last_modified
+            ):
+                return False
+            session.delete(pending_dataset)
+            return True
 
 
 meta.mapper(PendingDatasets, pending_datasets)

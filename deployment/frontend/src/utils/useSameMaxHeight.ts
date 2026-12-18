@@ -1,4 +1,9 @@
-import { type MutableRefObject, useLayoutEffect } from 'react';
+import {
+    type DependencyList,
+    type MutableRefObject,
+    useLayoutEffect,
+    useRef,
+} from 'react';
 
 type Target = MutableRefObject<HTMLElement | null>;
 
@@ -43,33 +48,43 @@ const add = (key: string, element: Target) => {
     return () => {
         const item = store[key];
         const index = item ? item.indexOf(element) : null;
-        if (item && index && index > -1) {
+        if (item && index !== null && index > -1) {
             item.splice(index, 1);
         }
     };
 };
 
+const NO_DEPS: DependencyList = [];
+
 // Receives multiple elements ([key, element] pairs). This way one hook can be used to handle multiple elements
 export type UseSyncRefHeightProps = Array<[string, Target]>;
-export const useSyncRefHeight = (refs: UseSyncRefHeightProps, deps?: any[]) => {
+export const useSyncRefHeight = (
+    refs: UseSyncRefHeightProps,
+    deps?: DependencyList
+) => {
+    const refsRef = useRef(refs);
+    refsRef.current = refs;
+
     useLayoutEffect(() => {
         // store cleanup functions for each entry
         const cleanups: (() => void)[] = [];
         refs.forEach(([key, element]) => {
             // add element ref to store
-            const _add = add(key, element);
-            if (_add) cleanups.push(_add);
+            const cleanup = add(key, element);
+            if (cleanup) cleanups.push(cleanup);
         });
         return () => {
             // cleanup when component is destroyed
             cleanups.forEach((cleanup) => cleanup());
         };
-    }, []);
+    }, [refs]);
 
     useLayoutEffect(() => {
         // when any of the dependencies changes, update all elements heights
-        refs.forEach(([key]) => {
+        refsRef.current.forEach(([key]) => {
             handleResize(key);
         });
-    }, deps);
+        // deps is the caller's dependency list, so it cannot be an inline literal.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, deps ?? NO_DEPS);
 };
