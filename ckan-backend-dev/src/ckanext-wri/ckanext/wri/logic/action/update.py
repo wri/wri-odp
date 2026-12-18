@@ -824,6 +824,19 @@ def _index_committed_visibility(dataset_id, metadata_context) -> None:
     ) from last_error
 
 
+def _reload_context_user(context):
+    """Load the caller again after a pending write closes the scoped session.
+
+    That write expires every object and then closes the session. The user
+    left on the context is detached, and the next package_show reads
+    sysadmin from it.
+    """
+    user_name = context.get("user")
+    context.pop("auth_user_obj", None)
+    if isinstance(user_name, str) and user_name:
+        context["auth_user_obj"] = model.User.get(user_name)
+
+
 def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibility):
     """Mark the live dataset pending after its pending row has been saved.
 
@@ -850,6 +863,7 @@ def _apply_pending_live_metadata(context, dataset_id, snapshot, proposed_visibil
     that package_show does not return, and it would rewrite the rest of the
     dataset while this request only means to record the pending state.
     """
+    _reload_context_user(context)
     metadata_context = {
         "ignore_auth": True,
         "model": context.get("model") or model,
