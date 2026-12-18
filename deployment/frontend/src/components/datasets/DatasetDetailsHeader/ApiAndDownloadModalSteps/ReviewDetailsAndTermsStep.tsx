@@ -8,7 +8,7 @@ import {
     Textarea,
     TextInput,
 } from '@worldresources/wri-design-systems';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import type { WriDataset } from '@/schema/ckan.schema';
 import { getDatasetLicense } from '@/utils/datasetLicenses';
 import {
@@ -16,6 +16,8 @@ import {
     countryOptions,
     getOptionByValue,
     initialReviewDetailsAndTermsFormData,
+    loadStoredFormData,
+    persistFormData,
     type ReviewDetailsAndTermsFieldErrors,
     type ReviewDetailsAndTermsFormData,
     validateReviewDetailsAndTermsForm,
@@ -45,6 +47,25 @@ function ReviewDetailsAndTermsStep({
     );
     const [fieldErrors, setFieldErrors] = useState<ReviewDetailsAndTermsFieldErrors>({});
     const [isSubmittingForm, setIsSubmittingForm] = useState(false);
+
+    // Load previously answered "use case" answers from localStorage so the user
+    // does not have to re-fill them on repeated downloads within the same session.
+    useEffect(() => {
+        const stored = loadStoredFormData();
+        if (stored) {
+            setFormData((current) => ({
+                ...current,
+                ...stored,
+            }));
+        }
+    }, []);
+
+    // Persist the storable subset of the form (country, affiliation, use case)
+    // whenever the user changes it. Consent flags and email are intentionally
+    // not persisted so the user re-confirms them on every download.
+    useEffect(() => {
+        persistFormData(formData);
+    }, [formData.country, formData.affiliation, formData.otherAffiliation, formData.useCase]);
 
     const isBusy = isSubmitting || isSubmittingForm;
     const shouldShowAdditionalContactFields =

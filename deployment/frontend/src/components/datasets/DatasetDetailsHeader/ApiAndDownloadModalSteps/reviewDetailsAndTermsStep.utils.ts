@@ -66,6 +66,85 @@ export const getOptionByValue = (options: SelectOption[], value?: string) => {
     return options.find((option) => option.value === value) ?? null;
 };
 
+export const STORAGE_KEY = 'wri:review-details-terms:v1';
+
+const STORABLE_KEYS = ['country', 'affiliation', 'otherAffiliation', 'useCase'] as const;
+
+type StorableFormData = Pick<ReviewDetailsAndTermsFormData, (typeof STORABLE_KEYS)[number]>;
+
+export const loadStoredFormData = (): StorableFormData | null => {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+        return null;
+    }
+
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+            return null;
+        }
+
+        const parsed = JSON.parse(raw);
+
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return null;
+        }
+
+        const stored: Record<string, unknown> = parsed;
+        const result: Partial<StorableFormData> = {};
+
+        for (const key of STORABLE_KEYS) {
+            const value = stored[key];
+
+            if (key === 'country' || key === 'affiliation') {
+                if (
+                    value &&
+                    typeof value === 'object' &&
+                    !Array.isArray(value) &&
+                    'label' in value &&
+                    'value' in value
+                ) {
+                    result[key] = {
+                        label: String((value as { label: unknown }).label),
+                        value: String((value as { value: unknown }).value),
+                    };
+                }
+            } else if (typeof value === 'string') {
+                result[key] = value;
+            }
+        }
+
+        const hasAny = STORABLE_KEYS.some((key) => {
+            const v = result[key];
+            if (key === 'country' || key === 'affiliation') {
+                return Boolean(v);
+            }
+            return typeof v === 'string' && v.trim().length > 0;
+        });
+
+        return hasAny ? (result as StorableFormData) : null;
+    } catch {
+        return null;
+    }
+};
+
+export const persistFormData = (formData: ReviewDetailsAndTermsFormData): void => {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+        return;
+    }
+
+    try {
+        const toStore: Partial<StorableFormData> = {};
+
+        for (const key of STORABLE_KEYS) {
+            toStore[key] = formData[key];
+        }
+
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));
+    } catch {
+        // Silently ignore storage failures (quota exceeded, private mode, etc.)
+    }
+};
+
 export const validateReviewDetailsAndTermsForm = (
     formData: ReviewDetailsAndTermsFormData,
     options?: {
