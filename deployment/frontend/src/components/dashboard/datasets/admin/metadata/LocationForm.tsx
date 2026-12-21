@@ -19,11 +19,7 @@ import notify from '@/utils/notify';
 import Spinner from '@/components/_shared/Spinner';
 import { HideBoundaries } from '@/components/_shared/HideBoundaries';
 
-export function LocationForm({
-    formObj,
-}: {
-    formObj: UseFormReturn<DatasetFormType>;
-}) {
+export function LocationForm({ formObj }: { formObj: UseFormReturn<DatasetFormType> }) {
     const [isLoadingGeoJSON, setIsLoadingGeoJSON] = useState(false);
 
     const {
@@ -76,7 +72,7 @@ export function LocationForm({
             setIsLoadingGeoJSON(false);
             try {
                 const json = JSON.parse(event?.target?.result as string);
-                setValue(`spatial`, json);
+                setValue(`spatial`, json, { shouldDirty: true });
             } catch (e) {
                 console.error(e);
                 notify('Failed to parse GeoJSON file', 'error');
@@ -128,10 +124,10 @@ export function LocationForm({
                             onClick={() => {
                                 !watch('spatial')
                                     ? uploadInputRef.current?.click()
-                                    : setValue('spatial', undefined);
+                                    : setValue('spatial', undefined, { shouldDirty: true });
 
-                                setValue('spatial_type', 'geom');
-                                setValue('spatial_address', null);
+                                setValue('spatial_type', 'geom', { shouldDirty: true });
+                                setValue('spatial_address', null, { shouldDirty: true });
                             }}
                             id="tabUpload"
                         >
@@ -155,8 +151,8 @@ export function LocationForm({
                         <Tab
                             id="tabLink"
                             onClick={() => {
-                                setValue(`spatial_type`, 'address');
-                                setValue(`spatial`, undefined);
+                                setValue(`spatial_type`, 'address', { shouldDirty: true });
+                                setValue(`spatial`, undefined, { shouldDirty: true });
                             }}
                         >
                             {({ selected }) => (
@@ -181,9 +177,9 @@ export function LocationForm({
                         <Tab
                             id="tabLink"
                             onClick={() => {
-                                setValue(`spatial_type`, 'global');
-                                setValue(`spatial`, undefined);
-                                setValue(`spatial_address`, 'Global');
+                                setValue(`spatial_type`, 'global', { shouldDirty: true });
+                                setValue(`spatial`, undefined, { shouldDirty: true });
+                                setValue(`spatial_address`, 'Global', { shouldDirty: true });
                             }}
                         >
                             {({ selected }) => (
@@ -210,12 +206,11 @@ export function LocationForm({
                         <Tab
                             id="tabLink"
                             onClick={() => {
-                                setValue(
-                                    `spatial_type`,
-                                    'derived_from_resources'
-                                );
-                                setValue(`spatial`, undefined);
-                                setValue(`spatial_address`, null);
+                                setValue(`spatial_type`, 'derived_from_resources', {
+                                    shouldDirty: true,
+                                });
+                                setValue(`spatial`, undefined, { shouldDirty: true });
+                                setValue(`spatial_address`, null, { shouldDirty: true });
                             }}
                         >
                             {({ selected }) => (
@@ -252,10 +247,7 @@ export function LocationForm({
                                     initialViewState={{ zoom: 2 }}
                                 >
                                     <HideBoundaries />
-                                    <Source
-                                        type="geojson"
-                                        data={watch('spatial')}
-                                    >
+                                    <Source type="geojson" data={watch('spatial')}>
                                         <Layer
                                             type="fill"
                                             paint={{
@@ -292,17 +284,14 @@ export function LocationForm({
                                     mapboxAccessToken={process.env.NEXT_PUBLIC_MAPBOX_TOKEN}
                                     position="bottom-right"
                                     onResult={(e) => {
-                                        setValue(
-                                            'spatial_address',
-                                            e?.result?.place_name
-                                        );
+                                        setValue('spatial_address', e?.result?.place_name, {
+                                            shouldDirty: true,
+                                        });
                                     }}
                                     onClear={(e) => {
-                                        setValue('spatial_address', '');
+                                        setValue('spatial_address', '', { shouldDirty: true });
                                     }}
-                                    initialValue={
-                                        watch('spatial_address') ?? undefined
-                                    }
+                                    initialValue={watch('spatial_address') ?? undefined}
                                 />
                             </Map>
                         </Tab.Panel>
