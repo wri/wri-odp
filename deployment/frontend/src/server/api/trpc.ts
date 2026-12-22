@@ -58,7 +58,7 @@ export const createTRPCContext = async ({
     // Get the session from the server using the getServerSession wrapper function
     const session = await getServerAuthSession({ req, res });
     const ip = clientIp({
-        headers: req.headers as Record<string, string | string[] | undefined>,
+        headers: req.headers,
         socket: req.socket,
     });
 
