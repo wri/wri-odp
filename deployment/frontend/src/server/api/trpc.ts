@@ -13,6 +13,7 @@ import superjson from 'superjson';
 import { ZodError } from 'zod';
 
 import { getServerAuthSession } from '@/server/auth';
+import { clientIp } from '@/server/loginRateLimit';
 
 /**
  * 1. CONTEXT
@@ -56,7 +57,10 @@ export const createTRPCContext = async ({
 }: CreateNextContextOptions) => {
     // Get the session from the server using the getServerSession wrapper function
     const session = await getServerAuthSession({ req, res });
-    const ip = req.socket.remoteAddress;
+    const ip = clientIp({
+        headers: req.headers,
+        socket: req.socket,
+    });
 
     return createInnerTRPCContext({
         session,

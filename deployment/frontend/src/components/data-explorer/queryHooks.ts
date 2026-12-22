@@ -7,33 +7,24 @@ import {
 } from '@tanstack/react-table';
 import { useQuery } from 'react-query';
 import { type TabularResource } from '../datasets-v1/visualizations/Visualizations';
-import { env } from '@/env.mjs';
 import { type CkanResponse } from '@/schema/ckan.schema';
 import { type FilterObjType } from './search.schema';
 import { type DataExplorerColumnFilter } from './DataExplorer';
-import { useSession } from 'next-auth/react';
+import { ckanProxyUrl } from '@/utils/ckanClient';
 
 export interface FieldsResponse {
     tableName: string;
     fields: Record<string, any> | Array<{ name: string; alias: string }>;
 }
 
-export function useFields({ id, provider, apiKey }: TabularResource) {
-    const session = useSession();
-
+export function useFields({ id, provider }: TabularResource) {
     const headers = {
         'Content-Type': 'application/json',
     } as any;
 
-    if (apiKey) {
-        headers.Authorization = apiKey;
-    } else if (session.data?.user.apikey) {
-        headers.Authorization = session.data?.user.apikey;
-    }
-
     const datastoreHook = useQuery(['fields', id], async () => {
         const fieldsRes = await fetch(
-            `${env.NEXT_PUBLIC_CKAN_URL}/api/3/action/datastore_info`,
+            ckanProxyUrl('/api/3/action/datastore_info'),
             {
                 method: 'POST',
                 headers,

@@ -6,10 +6,20 @@ import {
   type DefaultSession,
   type User,
 } from 'next-auth';
+import { getToken } from 'next-auth/jwt';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import { env } from '@/env.mjs';
 import type { CkanResponse } from '@/schema/ckan.schema';
 import AzureAdProvider from 'next-auth/providers/azure-ad';
+import { randomUUID } from 'crypto';
+import {
+  isSessionRevoked,
+  revokeSession,
+} from '@/server/sessionRevocation';
+import {
+  checkCkanSession,
+  sysadminFromCkanSession,
+} from '@/server/ckanSession';
 
 /**
  * Module augmentation for `next-auth` types. Allows us to add custom properties to the `session`
@@ -23,6 +33,7 @@ declare module 'next-auth' {
       id: string;
       email: string;
       username: string;
+      /** Present only on server-side sessions. Never sent to the browser. */
       apikey: string;
       sysadmin: boolean;
       //teams: { name: string; id: string }[]
@@ -40,11 +51,70 @@ declare module 'next-auth' {
   }
 }
 
+declare module 'next-auth/jwt' {
+  interface JWT {
+    apikey?: string;
+    sysadmin?: boolean;
+    username?: string;
+    image?: string;
+    sid?: string;
+  }
+}
+
+async function syncSessionFromCkan(token: {
+  sid?: string;
+  apikey?: string;
+  sysadmin?: boolean;
+}): Promise<void> {
+  if (isSessionRevoked(token.sid)) {
+    throw new Error('Session revoked');
+  }
+  if (!token.apikey) {
+    token.sysadmin = false;
+    return;
+  }
+
+  const status = await checkCkanSession(token.apikey, env.CKAN_URL);
+  if (status.state === 'revoked') {
+    throw new Error('Session revoked');
+  }
+  // AUTH-04 keeps the login if CKAN is briefly unreachable. AUTH-05 still
+  // drops sysadmin unless CKAN currently confirms it.
+  token.sysadmin = sysadminFromCkanSession(status);
+}
+
+async function revokeCkanSession(
+  apiKey: string | undefined,
+  userId: string | undefined
+): Promise<void> {
+  if (!userId) {
+    return;
+  }
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (apiKey) {
+      headers.Authorization = apiKey;
+    }
+    await fetch(`${env.CKAN_URL}/api/3/action/user_logout`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ id: userId }),
+    });
+  } catch (error) {
+    console.error('Failed to revoke CKAN session token', error);
+  }
+}
+
 /**
  * Options for NextAuth.js used to configure adapters, providers, callbacks, etc.
  *
  * @see https://next-auth.js.org/configuration/options
  */
+/** CKAN frontend_token lifetime. Keep in sync with ckanext.wri.api_token.session_ttl. */
+const CKAN_SESSION_TTL_SECONDS = 12 * 60 * 60;
+
 export const authOptions: NextAuthOptions = {
   pages: {
     signIn: '/',
@@ -53,6 +123,25 @@ export const authOptions: NextAuthOptions = {
     verifyRequest: '/',
     newUser: '/',
   },
+  session: {
+    strategy: 'jwt',
+    maxAge: CKAN_SESSION_TTL_SECONDS,
+  },
+  jwt: {
+    maxAge: CKAN_SESSION_TTL_SECONDS,
+  },
+  events: {
+    async signOut({ token }) {
+      revokeSession(
+        typeof token?.sid === 'string' ? token.sid : undefined,
+        typeof token?.exp === 'number' ? token.exp : undefined
+      );
+      await revokeCkanSession(
+        typeof token?.apikey === 'string' ? token.apikey : undefined,
+        typeof token?.sub === 'string' ? token.sub : undefined
+      );
+    },
+  },
   callbacks: {
     async redirect({ url, baseUrl }) {
       return url.startsWith(baseUrl) ? url : baseUrl;
@@ -60,6 +149,7 @@ export const authOptions: NextAuthOptions = {
     async jwt({ token, user, account }) {
       if (user) {
         token.apikey = user.apikey;
+        token.sid = token.sid ?? randomUUID();
         // token.teams = user.teams
         token.sysadmin = user.sysadmin;
       }
@@ -89,14 +179,17 @@ export const authOptions: NextAuthOptions = {
             }
           );
 
+          if (userRes.status === 429) {
+            throw new Error('Too many login attempts. Try again later.');
+          }
           const validUser: CkanResponse<
             User & { frontend_token: string }
           > = await userRes.json();
 
-          if ((validUser.result as any).errors) {
-            // TODO: error from the response should be sent to the client, but it's not working
+          if (!userRes.ok || (validUser.result as any)?.errors) {
             throw new Error(
-              (validUser.result as any).error_summary.auth
+              (validUser.result as any)?.error_summary?.auth ||
+                'Incorrect username or password'
             );
           }
 
@@ -110,9 +203,17 @@ export const authOptions: NextAuthOptions = {
             apikey: validUser.result.frontend_token,
           };
 
-          return { ...token, ...user, sub: validUser.result.id };
+          const nextToken = {
+            ...token,
+            ...user,
+            sub: validUser.result.id,
+            sid: token.sid ?? randomUUID(),
+          };
+          await syncSessionFromCkan(nextToken);
+          return nextToken;
         }
       }
+      await syncSessionFromCkan(token);
       return token;
     },
     session: ({ session, token }) => {
@@ -121,7 +222,9 @@ export const authOptions: NextAuthOptions = {
         user: {
           ...session.user,
           name: token.name ? token.name : '',
-          apikey: token.apikey ? token.apikey : '',
+          // Keep the CKAN token on the encrypted JWT only. Projecting it here
+          // would expose it through GET /api/auth/session and page JavaScript.
+          apikey: '',
           // teams: token.teams ? token.teams : { name: '', id: '' },
           sysadmin: token?.sysadmin ? token.sysadmin : false,
           id: token.sub,
@@ -168,14 +271,17 @@ export const authOptions: NextAuthOptions = {
               }),
             }
           );
+          if (userRes.status === 429) {
+            throw new Error('Too many login attempts. Try again later.');
+          }
           const user: CkanResponse<
             User & { frontend_token: string }
           > = await userRes.json();
 
-          if ((user.result as any).errors) {
-            // TODO: error from the response should be sent to the client, but it's not working
+          if (!userRes.ok || (user.result as any)?.errors) {
             throw new Error(
-              (user.result as any).error_summary.auth
+              (user.result as any)?.error_summary?.auth ||
+                'Incorrect username or password'
             );
           }
 
@@ -210,12 +316,29 @@ export const authOptions: NextAuthOptions = {
 
 /**
  * Wrapper for `getServerSession` so that you don't need to import the `authOptions` in every file.
+ * Reattaches the CKAN API token from the encrypted JWT for server-side CKAN calls.
  *
  * @see https://next-auth.js.org/configuration/nextjs
  */
-export const getServerAuthSession = (ctx: {
+export const getServerAuthSession = async (ctx: {
   req: GetServerSidePropsContext['req'];
   res: GetServerSidePropsContext['res'];
 }) => {
-  return getServerSession(ctx.req, ctx.res, authOptions);
+  const session = await getServerSession(ctx.req, ctx.res, authOptions);
+  if (!session?.user) {
+    return session;
+  }
+
+  const token = await getToken({
+    req: ctx.req,
+    secret: env.NEXTAUTH_SECRET ?? process.env.NEXTAUTH_SECRET,
+  });
+
+  return {
+    ...session,
+    user: {
+      ...session.user,
+      apikey: typeof token?.apikey === 'string' ? token.apikey : '',
+    },
+  };
 };

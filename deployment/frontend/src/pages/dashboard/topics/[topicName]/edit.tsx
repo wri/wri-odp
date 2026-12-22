@@ -3,6 +3,7 @@ import Header from '@/components/_shared/Header';
 import Loading from '@/components/_shared/Loading';
 import EditTopicForm from '@/components/dashboard/topics/forms/EditTopicForm';
 import { getServerAuthSession } from '@/server/auth';
+import { toPublicSession } from '@/utils/sessionPublic';
 import { api } from '@/utils/api';
 import { type GetServerSideProps, type NextPage } from 'next';
 import { NextSeo } from 'next-seo';
@@ -31,7 +32,7 @@ export const getServerSideProps: GetServerSideProps = async (context) => {
 
     return {
         props: {
-            session,
+            session: toPublicSession(session),
             topicName:
                 context.params && typeof context.params.topicName === 'string'
                     ? context.params.topicName

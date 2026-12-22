@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import DatasetHeader from './DatasetHeader';
 import DatasetRow from './DatasetRow';
 import { api } from '@/utils/api';

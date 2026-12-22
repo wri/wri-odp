@@ -1,3 +1,4 @@
+import { TRPCError } from '@trpc/server';
 import { env } from '@/env.mjs';
 import { type User } from '@/interfaces/user.interface';
 import {
@@ -10,27 +11,59 @@ import {
     protectedProcedure,
     publicProcedure,
 } from '@/server/api/trpc';
+import { normalizeAccount } from '@/server/loginRateLimit';
+import {
+    recordResetRequest,
+    RESET_LOCKOUT_MESSAGE,
+    resetRetryAfter,
+} from '@/server/resetRateLimit';
 import { getTokenList } from '@/utils/apiUtils';
 import { z } from 'zod';
 
 export const authRouter = createTRPCRouter({
     requestPasswordReset: publicProcedure
         .input(RequestResetPasswordSchema)
-        .mutation(async ({ input }) => {
+        .mutation(async ({ input, ctx }) => {
+            const ip = ctx.ip || 'unknown';
+            const email = normalizeAccount(input.email);
+            const retryAfter = resetRetryAfter(ip, email);
+            if (retryAfter) {
+                throw new TRPCError({
+                    code: 'TOO_MANY_REQUESTS',
+                    message: RESET_LOCKOUT_MESSAGE,
+                });
+            }
+            recordResetRequest(ip, email);
+
             try {
-                const userUpdate: CkanResponse<string> = await (
-                    await fetch(`${env.CKAN_URL}/api/3/action/password_reset`, {
+                const headers: Record<string, string> = {
+                    'Content-Type': 'application/json',
+                };
+                if (ctx.ip) {
+                    headers['X-Forwarded-For'] = ctx.ip;
+                }
+                const response = await fetch(
+                    `${env.CKAN_URL}/api/3/action/password_reset`,
+                    {
                         method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        },
+                        headers,
                         body: JSON.stringify({
                             email: input.email,
                         }),
-                    })
-                ).json();
+                    }
+                );
+                if (response.status === 429) {
+                    throw new TRPCError({
+                        code: 'TOO_MANY_REQUESTS',
+                        message: RESET_LOCKOUT_MESSAGE,
+                    });
+                }
+                const userUpdate: CkanResponse<string> = await response.json();
                 return userUpdate;
             } catch (e) {
+                if (e instanceof TRPCError) {
+                    throw e;
+                }
                 console.error(e);
                 throw new Error(
                     'Failed to request password reset. Try again in a few seconds. If the error persists, please contact the system administrator.'

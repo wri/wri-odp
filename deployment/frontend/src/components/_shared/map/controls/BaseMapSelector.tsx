@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { type Basemap } from '@/interfaces/state.interface';
 import { useBasemap } from '@/utils/storeHooks';
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import type { SearchInput } from '@/schema/search.schema';
 import Spinner from '@/components/_shared/Spinner';

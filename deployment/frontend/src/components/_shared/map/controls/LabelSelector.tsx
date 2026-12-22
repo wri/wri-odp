@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { type Labels } from '@/interfaces/state.interface';
 import { useLabels } from '@/utils/storeHooks';
 

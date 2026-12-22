@@ -74,7 +74,7 @@ export const notificationRouter = createTRPCRouter({
             })
         )
         .query(async ({ input, ctx }) => {
-            const authHeader = env.SYS_ADMIN_API_KEY;
+            const authHeader = ctx.session.user.apikey;
             const recipientId = ctx.session.user.id;
 
             if (!input.returnLength) {
@@ -239,7 +239,7 @@ export const notificationRouter = createTRPCRouter({
         }),
     updateNotification: protectedProcedure
         .input(NotificationInput)
-        .mutation(async ({ input }) => {
+        .mutation(async ({ input, ctx }) => {
             try {
                 const notificationPayload: NotificationType[] =
                     input.notifications.map((notification) => {
@@ -255,7 +255,7 @@ export const notificationRouter = createTRPCRouter({
                     {
                         method: 'POST',
                         headers: {
-                            Authorization: env.SYS_ADMIN_API_KEY,
+                            Authorization: ctx.session.user.apikey,
                             'Content-Type': 'application/json',
                         },
                         body: JSON.stringify({ payload: notificationPayload }),

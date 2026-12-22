@@ -354,3 +354,9 @@ def prefect_download_zipped(context: Context, data_dict: DataDict) -> AuthResult
 def download_event_create(context: Context, data_dict: DataDict):
     """ Only sysadmins can create download events """
     return tk.check_access("vocabulary_create", context, data_dict)
+
+
+def user_session_validate(context: Context, data_dict: DataDict) -> AuthResult:
+    if context.get("user"):
+        return {"success": True}
+    return {"success": False, "msg": tk._("Have to be logged in")}
