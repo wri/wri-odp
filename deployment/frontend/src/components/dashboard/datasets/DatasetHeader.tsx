@@ -5,12 +5,6 @@ import { api } from '@/utils/api';
 import type { SearchInput } from '@/schema/search.schema';
 import { getKeyValues } from '@/utils/general';
 
-type IOrg = {
-    title: string | undefined;
-    name: string | undefined;
-    image_display_url: string | undefined;
-    description: string;
-};
 
 function LeftNode({
     setQuery,
