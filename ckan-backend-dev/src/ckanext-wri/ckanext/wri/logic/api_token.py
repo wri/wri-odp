@@ -12,6 +12,7 @@ import logging
 import time
 from typing import Any, Mapping, Optional
 
+import ckan.logic as logic
 import ckan.plugins.toolkit as toolkit
 from ckan.plugins.toolkit import chained_action
 
@@ -142,6 +143,18 @@ def mint_rotated_token(
         ctx, {"user": user, "name": name}
     )
     return created.get("token") if created else None
+
+
+@logic.side_effect_free
+def user_session_validate(
+    context: dict[str, Any], data_dict: dict[str, Any]
+) -> dict[str, Any]:
+    """Return the current user when the request API token is still valid."""
+    toolkit.check_access("user_session_validate", context, data_dict)
+    user = context.get("user")
+    if not user:
+        raise toolkit.NotAuthorized("Have to be logged in")
+    return {"name": user}
 
 
 @chained_action

@@ -23,7 +23,7 @@ from ckanext.wri.logic.action.datapusher import (
     datapusher_latest_task,
     datapusher_submit,
 )
-from ckanext.wri.logic.api_token import api_token_create
+from ckanext.wri.logic.api_token import api_token_create, user_session_validate
 from ckanext.wri.logic.action.create import (
     notification_create,
     pending_dataset_create,
@@ -224,6 +224,7 @@ class WriPlugin(plugins.SingletonPlugin):
             "package_collaborator_list": auth.package_collaborator_list,
             "package_create": auth.package_create,
             "download_event_create": auth.download_event_create,
+            "user_session_validate": auth.user_session_validate,
             "dataset_release_notes": auth.dataset_release_notes,
             "prefect_download_from_store": auth.prefect_download_from_store,
             "prefect_download_zipped": auth.prefect_download_zipped,
@@ -329,6 +330,7 @@ class WriPlugin(plugins.SingletonPlugin):
             "group_update": group_update,
             "group_patch": group_patch,
             "api_token_create": api_token_create,
+            "user_session_validate": user_session_validate,
         }
 
     # IPermissionLabels
