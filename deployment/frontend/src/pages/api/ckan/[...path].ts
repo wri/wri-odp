@@ -1,7 +1,10 @@
 import { type NextApiRequest, type NextApiResponse } from 'next';
 import { env } from '@/env.mjs';
 import { getServerAuthSession } from '@/server/auth';
-import { resolveCkanProxyPath } from '@/server/ckan/proxyPath';
+import {
+    buildCkanProxyUrl,
+    resolveCkanProxyPath,
+} from '@/server/ckan/proxyPath';
 
 export default async function handler(
     req: NextApiRequest,
@@ -13,12 +16,12 @@ export default async function handler(
     }
 
     const path = resolveCkanProxyPath(req.query.path);
-    if (!path) {
+    const url = path ? buildCkanProxyUrl(path, env.CKAN_URL) : null;
+    if (!path || !url) {
         return res.status(400).json({ error: 'Invalid CKAN path' });
     }
 
     const session = await getServerAuthSession({ req, res });
-    const url = new URL(path, env.CKAN_URL);
 
     for (const [key, value] of Object.entries(req.query)) {
         if (key === 'path' || value === undefined) {
@@ -46,6 +49,7 @@ export default async function handler(
     const response = await fetch(url, {
         method: req.method,
         headers,
+        redirect: 'error',
         body:
             req.method === 'GET'
                 ? undefined

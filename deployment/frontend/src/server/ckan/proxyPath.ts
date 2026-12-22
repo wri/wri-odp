@@ -1,21 +1,87 @@
-const ALLOWED_PREFIXES = ['/api/3/action/', '/api/action/'];
+const ACTION_PATH = /^\/api\/(?:3\/)?action\/[a-z][a-z0-9_]*$/;
 
-export function resolveCkanProxyPath(
-    pathParam: string | string[] | undefined
-): string | null {
-    const joined = Array.isArray(pathParam)
-        ? pathParam.join('/')
-        : (pathParam ?? '');
-    const path = `/${joined}`.replace(/\/{2,}/g, '/');
+function decodePathSegment(part: string): string | null {
+    if (!part) {
+        return null;
+    }
+
+    let decoded: string;
+    try {
+        decoded = decodeURIComponent(part);
+    } catch {
+        return null;
+    }
 
     if (
-        !path ||
-        path.includes('..') ||
-        path.includes('\\') ||
-        !ALLOWED_PREFIXES.some((prefix) => path.startsWith(prefix))
+        decoded === '.' ||
+        decoded === '..' ||
+        decoded.includes('/') ||
+        decoded.includes('\\') ||
+        /%2f|%5c/i.test(part) ||
+        /[\u0000-\u001f\u007f]/.test(decoded)
     ) {
         return null;
     }
 
+    return decoded;
+}
+
+export function resolveCkanProxyPath(
+    pathParam: string | string[] | undefined
+): string | null {
+    const raw = Array.isArray(pathParam)
+        ? pathParam.join('/')
+        : (pathParam ?? '');
+    const trimmed = raw.replace(/^\/+/, '').replace(/\/+$/, '');
+    if (!trimmed) {
+        return null;
+    }
+
+    const safeParts: string[] = [];
+    for (const part of trimmed.split('/')) {
+        const decoded = decodePathSegment(part);
+        if (!decoded) {
+            return null;
+        }
+        safeParts.push(decoded);
+    }
+
+    const path = `/${safeParts.join('/')}`;
+    if (!ACTION_PATH.test(path)) {
+        return null;
+    }
+
     return path;
+}
+
+export function buildCkanProxyUrl(
+    resolvedPath: string,
+    ckanUrl: string
+): URL | null {
+    if (!ACTION_PATH.test(resolvedPath)) {
+        return null;
+    }
+
+    let base: URL;
+    try {
+        base = new URL(ckanUrl);
+    } catch {
+        return null;
+    }
+
+    if (base.protocol !== 'http:' && base.protocol !== 'https:') {
+        return null;
+    }
+
+    const url = new URL(resolvedPath, base.origin);
+    if (
+        url.origin !== base.origin ||
+        url.pathname !== resolvedPath ||
+        url.username ||
+        url.password
+    ) {
+        return null;
+    }
+
+    return url;
 }

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveCkanProxyPath } from '../src/server/ckan/proxyPath';
+import {
+    buildCkanProxyUrl,
+    resolveCkanProxyPath,
+} from '../src/server/ckan/proxyPath';
 
 describe('resolveCkanProxyPath', () => {
     it('allows CKAN Action API paths', () => {
@@ -16,6 +19,42 @@ describe('resolveCkanProxyPath', () => {
         expect(resolveCkanProxyPath(['user', 'login'])).toBeNull();
         expect(
             resolveCkanProxyPath(['api', '3', 'action', '..', 'secret'])
+        ).toBeNull();
+        expect(
+            resolveCkanProxyPath(['api', '3', 'action', '%2e%2e', 'secret'])
+        ).toBeNull();
+        expect(
+            resolveCkanProxyPath(['https:', '', 'evil.example', 'api', '3', 'action', 'package_show'])
+        ).toBeNull();
+        expect(
+            resolveCkanProxyPath(['api', '3', 'action', 'package_show', 'extra'])
+        ).toBeNull();
+    });
+});
+
+describe('buildCkanProxyUrl', () => {
+    it('pins the request to the configured CKAN origin', () => {
+        const url = buildCkanProxyUrl(
+            '/api/3/action/package_show',
+            'http://localhost:5000/private-admin'
+        );
+
+        expect(url?.origin).toBe('http://localhost:5000');
+        expect(url?.pathname).toBe('/api/3/action/package_show');
+    });
+
+    it('rejects paths that would leave the CKAN origin', () => {
+        expect(
+            buildCkanProxyUrl(
+                'https://evil.example/api/3/action/package_show',
+                'http://localhost:5000'
+            )
+        ).toBeNull();
+        expect(
+            buildCkanProxyUrl(
+                '//evil.example/api/3/action/package_show',
+                'http://localhost:5000'
+            )
         ).toBeNull();
     });
 });
