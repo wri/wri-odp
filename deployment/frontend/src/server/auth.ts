@@ -56,6 +56,9 @@ declare module 'next-auth/jwt' {
  *
  * @see https://next-auth.js.org/configuration/options
  */
+/** CKAN frontend_token lifetime. Keep in sync with ckanext.wri.api_token.session_ttl. */
+const CKAN_SESSION_TTL_SECONDS = 12 * 60 * 60;
+
 export const authOptions: NextAuthOptions = {
   pages: {
     signIn: '/',
@@ -63,6 +66,13 @@ export const authOptions: NextAuthOptions = {
     error: '/',
     verifyRequest: '/',
     newUser: '/',
+  },
+  session: {
+    strategy: 'jwt',
+    maxAge: CKAN_SESSION_TTL_SECONDS,
+  },
+  jwt: {
+    maxAge: CKAN_SESSION_TTL_SECONDS,
   },
   callbacks: {
     async redirect({ url, baseUrl }) {
