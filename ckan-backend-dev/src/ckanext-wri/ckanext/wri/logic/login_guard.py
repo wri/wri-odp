@@ -1,0 +1,310 @@
+# encoding: utf-8
+"""Login rate limiting and lockout for AUTH-02.
+
+Password guessing against ``user_login`` and ``/user/login`` was bounded only
+by the ingress request ceiling. This module counts failures per account and
+per client IP, delays repeated failures, and returns a lockout once the
+threshold is crossed.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Any, Optional
+
+import ckan.plugins.toolkit as toolkit
+from flask import Response
+
+log = logging.getLogger(__name__)
+
+DEFAULT_MAX_ACCOUNT_FAILURES = 5
+DEFAULT_MAX_IP_FAILURES = 25
+DEFAULT_WINDOW_SECONDS = 15 * 60
+DEFAULT_LOCKOUT_SECONDS = 15 * 60
+DEFAULT_DELAY_AFTER = 3
+DEFAULT_DELAY_STEP_SECONDS = 0.4
+DEFAULT_DELAY_CAP_SECONDS = 2.0
+
+_MEMORY: dict[str, tuple[int, float]] = {}
+
+
+def _config_int(key: str, default: int) -> int:
+    raw = toolkit.config.get(key, default)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def max_account_failures() -> int:
+    return _config_int(
+        "ckanext.wri.login.max_account_failures", DEFAULT_MAX_ACCOUNT_FAILURES
+    )
+
+
+def max_ip_failures() -> int:
+    return _config_int(
+        "ckanext.wri.login.max_ip_failures", DEFAULT_MAX_IP_FAILURES
+    )
+
+
+def window_seconds() -> int:
+    return _config_int(
+        "ckanext.wri.login.window_seconds", DEFAULT_WINDOW_SECONDS
+    )
+
+
+def lockout_seconds() -> int:
+    return _config_int(
+        "ckanext.wri.login.lockout_seconds", DEFAULT_LOCKOUT_SECONDS
+    )
+
+
+def normalize_account(value: Optional[str]) -> str:
+    return (value or "").strip().lower()
+
+
+def client_ip(request) -> str:
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip() or "unknown"
+    return request.remote_addr or "unknown"
+
+
+def _redis():
+    try:
+        from ckan.lib.redis import connect_to_redis, is_redis_available
+
+        if is_redis_available():
+            return connect_to_redis()
+    except Exception:
+        log.debug("Redis unavailable for login guard", exc_info=True)
+    return None
+
+
+def _memory_get(key: str) -> int:
+    item = _MEMORY.get(key)
+    if not item:
+        return 0
+    value, expires = item
+    if expires <= time.time():
+        _MEMORY.pop(key, None)
+        return 0
+    return value
+
+
+def _memory_set(key: str, value: int, ttl: int) -> None:
+    _MEMORY[key] = (value, time.time() + ttl)
+
+
+def _memory_ttl(key: str) -> int:
+    item = _MEMORY.get(key)
+    if not item:
+        return 0
+    _, expires = item
+    remaining = int(expires - time.time())
+    return remaining if remaining > 0 else 0
+
+
+def _memory_delete(*keys: str) -> None:
+    for key in keys:
+        _MEMORY.pop(key, None)
+
+
+def _get(key: str) -> int:
+    redis = _redis()
+    if redis is not None:
+        raw = redis.get(key)
+        if raw is None:
+            return 0
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return 0
+    return _memory_get(key)
+
+
+def _incr(key: str, ttl: int) -> int:
+    redis = _redis()
+    if redis is not None:
+        value = int(redis.incr(key))
+        if value == 1:
+            redis.expire(key, ttl)
+        return value
+    current = _memory_get(key)
+    value = current + 1
+    remaining = _memory_ttl(key) if current else ttl
+    _memory_set(key, value, remaining or ttl)
+    return value
+
+
+def _set(key: str, value: int, ttl: int) -> None:
+    redis = _redis()
+    if redis is not None:
+        redis.setex(key, ttl, value)
+        return
+    _memory_set(key, value, ttl)
+
+
+def _ttl(key: str) -> int:
+    redis = _redis()
+    if redis is not None:
+        remaining = int(redis.ttl(key))
+        return remaining if remaining > 0 else 0
+    return _memory_ttl(key)
+
+
+def _delete(*keys: str) -> None:
+    redis = _redis()
+    if redis is not None:
+        redis.delete(*keys)
+        return
+    _memory_delete(*keys)
+
+
+def _fail_account_key(account: str) -> str:
+    return f"wri:login:fail:acct:{account}"
+
+
+def _fail_ip_key(ip: str) -> str:
+    return f"wri:login:fail:ip:{ip}"
+
+
+def _lock_account_key(account: str) -> str:
+    return f"wri:login:lock:acct:{account}"
+
+
+def _lock_ip_key(ip: str) -> str:
+    return f"wri:login:lock:ip:{ip}"
+
+
+def lock_retry_after(account: str, ip: str) -> int:
+    """Seconds until the caller may try again, or 0 if not locked."""
+    remaining = 0
+    if account:
+        remaining = max(remaining, _ttl(_lock_account_key(account)))
+    remaining = max(remaining, _ttl(_lock_ip_key(ip)))
+    return remaining
+
+
+def failure_delay_seconds(account: str, ip: str) -> float:
+    failures = 0
+    if account:
+        failures = max(failures, _get(_fail_account_key(account)))
+    failures = max(failures, _get(_fail_ip_key(ip)))
+    if failures < DEFAULT_DELAY_AFTER:
+        return 0.0
+    delay = (failures - DEFAULT_DELAY_AFTER + 1) * DEFAULT_DELAY_STEP_SECONDS
+    return min(delay, DEFAULT_DELAY_CAP_SECONDS)
+
+
+def record_failure(account: str, ip: str) -> int:
+    """Count a failed login and lock if a threshold is crossed.
+
+    Returns retry-after seconds when this failure caused a lockout.
+    """
+    window = window_seconds()
+    lock_for = lockout_seconds()
+    locked_for = 0
+
+    if account:
+        acct_fails = _incr(_fail_account_key(account), window)
+        if acct_fails >= max_account_failures():
+            _set(_lock_account_key(account), 1, lock_for)
+            locked_for = max(locked_for, lock_for)
+
+    ip_fails = _incr(_fail_ip_key(ip), window)
+    if ip_fails >= max_ip_failures():
+        _set(_lock_ip_key(ip), 1, lock_for)
+        locked_for = max(locked_for, lock_for)
+
+    return locked_for
+
+
+def record_success(account: str) -> None:
+    if not account:
+        return
+    _delete(_fail_account_key(account), _lock_account_key(account))
+
+
+def is_login_api_path(path: str) -> bool:
+    normalized = path.rstrip("/")
+    return normalized.endswith("/api/3/action/user_login") or normalized.endswith(
+        "/api/action/user_login"
+    )
+
+
+def is_login_web_path(path: str) -> bool:
+    normalized = path.rstrip("/")
+    return normalized.endswith("/user/login") or normalized.endswith(
+        "/login_generic"
+    )
+
+
+def account_from_request(request) -> str:
+    if is_login_api_path(request.path):
+        payload: dict[str, Any] = {}
+        if request.is_json:
+            payload = request.get_json(silent=True) or {}
+        elif request.data:
+            try:
+                payload = json.loads(request.data.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                payload = {}
+        return normalize_account(
+            payload.get("id") or payload.get("login") or payload.get("email")
+        )
+    return normalize_account(
+        request.form.get("login") or request.form.get("id")
+    )
+
+
+def login_failed(request, response) -> bool:
+    if is_login_api_path(request.path):
+        if response.status_code == 429:
+            return False
+        payload = response.get_json(silent=True) or {}
+        result = payload.get("result") if isinstance(payload, dict) else None
+        if isinstance(result, dict) and result.get("errors"):
+            return True
+        if isinstance(payload, dict) and payload.get("success") is False:
+            return True
+        return response.status_code >= 400
+    if is_login_web_path(request.path):
+        return response.status_code not in (301, 302, 303, 307, 308)
+    return False
+
+
+def login_succeeded(request, response) -> bool:
+    if is_login_api_path(request.path):
+        if response.status_code != 200:
+            return False
+        payload = response.get_json(silent=True) or {}
+        result = payload.get("result") if isinstance(payload, dict) else None
+        return isinstance(result, dict) and bool(result.get("id")) and not result.get(
+            "errors"
+        )
+    if is_login_web_path(request.path):
+        return response.status_code in (301, 302, 303, 307, 308)
+    return False
+
+
+def too_many_requests_response(retry_after: int, api: bool):
+    headers = {"Retry-After": str(max(retry_after, 1))}
+    message = "Too many login attempts. Try again later."
+    if api:
+        body = json.dumps(
+            {
+                "success": False,
+                "error": {
+                    "__type": "Too Many Requests",
+                    "message": message,
+                },
+            }
+        )
+        return Response(
+            body, status=429, headers=headers, content_type="application/json"
+        )
+    return Response(message, status=429, headers=headers)

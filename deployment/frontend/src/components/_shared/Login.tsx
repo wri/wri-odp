@@ -114,7 +114,11 @@ function SignInForm({
 
                             setIsLoading(false);
                             if (signInStatus?.error) {
-                                setErrorMessage(signInStatus.error);
+                                setErrorMessage(
+                                    signInStatus.status === 429
+                                        ? 'Too many login attempts. Try again later.'
+                                        : signInStatus.error
+                                );
                             } else {
                                 notify('Sign in successful');
                                 onSignIn ? onSignIn() : router.reload();

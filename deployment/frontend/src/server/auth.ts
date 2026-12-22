@@ -110,14 +110,17 @@ export const authOptions: NextAuthOptions = {
             }
           );
 
+          if (userRes.status === 429) {
+            throw new Error('Too many login attempts. Try again later.');
+          }
           const validUser: CkanResponse<
             User & { frontend_token: string }
           > = await userRes.json();
 
-          if ((validUser.result as any).errors) {
-            // TODO: error from the response should be sent to the client, but it's not working
+          if (!userRes.ok || (validUser.result as any)?.errors) {
             throw new Error(
-              (validUser.result as any).error_summary.auth
+              (validUser.result as any)?.error_summary?.auth ||
+                'Incorrect username or password'
             );
           }
 
@@ -191,14 +194,17 @@ export const authOptions: NextAuthOptions = {
               }),
             }
           );
+          if (userRes.status === 429) {
+            throw new Error('Too many login attempts. Try again later.');
+          }
           const user: CkanResponse<
             User & { frontend_token: string }
           > = await userRes.json();
 
-          if ((user.result as any).errors) {
-            // TODO: error from the response should be sent to the client, but it's not working
+          if (!userRes.ok || (user.result as any)?.errors) {
             throw new Error(
-              (user.result as any).error_summary.auth
+              (user.result as any)?.error_summary?.auth ||
+                'Incorrect username or password'
             );
           }
 

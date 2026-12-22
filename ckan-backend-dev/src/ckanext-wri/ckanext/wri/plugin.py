@@ -144,6 +144,7 @@ class WriPlugin(plugins.SingletonPlugin):
     plugins.implements(plugins.IResourceView, inherit=True)
     plugins.implements(plugins.IResourceController, inherit=True)
     plugins.implements(plugins.IApiToken, inherit=True)
+    plugins.implements(plugins.IMiddleware, inherit=True)
 
     # over-write issue delete api
     issue_action.issue_delete = issue_delete
@@ -593,6 +594,67 @@ class WriPlugin(plugins.SingletonPlugin):
 
     def add_extra_fields(self, data_dict):
         return data_dict
+
+    # IMiddleware
+
+    def make_middleware(self, app, config):
+        if not hasattr(app, "before_request"):
+            return app
+        if getattr(app, "_wri_login_guard", False):
+            return app
+        app._wri_login_guard = True
+
+        from ckanext.wri.logic import login_guard
+
+        @app.before_request
+        def _wri_login_guard_before():
+            request = toolkit.request
+            if request.method != "POST":
+                return None
+            if not (
+                login_guard.is_login_api_path(request.path)
+                or login_guard.is_login_web_path(request.path)
+            ):
+                return None
+            account = login_guard.account_from_request(request)
+            ip = login_guard.client_ip(request)
+            retry_after = login_guard.lock_retry_after(account, ip)
+            if retry_after:
+                return login_guard.too_many_requests_response(
+                    retry_after, login_guard.is_login_api_path(request.path)
+                )
+            delay = login_guard.failure_delay_seconds(account, ip)
+            if delay:
+                import time
+
+                time.sleep(delay)
+            return None
+
+        @app.after_request
+        def _wri_login_guard_after(response):
+            request = toolkit.request
+            if request.method != "POST":
+                return response
+            if not (
+                login_guard.is_login_api_path(request.path)
+                or login_guard.is_login_web_path(request.path)
+            ):
+                return response
+            if response.status_code == 429:
+                return response
+            account = login_guard.account_from_request(request)
+            ip = login_guard.client_ip(request)
+            if login_guard.login_succeeded(request, response):
+                login_guard.record_success(account)
+            elif login_guard.login_failed(request, response):
+                locked_for = login_guard.record_failure(account, ip)
+                if locked_for:
+                    return login_guard.too_many_requests_response(
+                        locked_for, login_guard.is_login_api_path(request.path)
+                    )
+            return response
+
+        return app
 
 
 class WriApiTracking(plugins.SingletonPlugin):
