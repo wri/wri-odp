@@ -32,3 +32,24 @@ def test_user_session_validate_accepts_logged_in_user():
     user = factories.User()
     result = get_action("user_session_validate")({"user": user["name"]}, {})
     assert result["name"] == user["name"]
+    assert result["sysadmin"] is False
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_user_session_validate_reports_current_sysadmin_flag():
+    user = factories.Sysadmin()
+    context = {"user": user["name"]}
+    result = get_action("user_session_validate")(context, {})
+    assert result["sysadmin"] is True
+
+    get_action("user_update")(
+        {"ignore_auth": True, "user": user["name"]},
+        {
+            "id": user["id"],
+            "email": user["email"],
+            "sysadmin": False,
+        },
+    )
+
+    demoted = get_action("user_session_validate")(context, {})
+    assert demoted["sysadmin"] is False

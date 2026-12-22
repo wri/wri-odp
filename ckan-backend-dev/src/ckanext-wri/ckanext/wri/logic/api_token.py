@@ -149,12 +149,15 @@ def mint_rotated_token(
 def user_session_validate(
     context: dict[str, Any], data_dict: dict[str, Any]
 ) -> dict[str, Any]:
-    """Return the current user when the request API token is still valid."""
+    """Return the current user and sysadmin flag for a still-valid token."""
     toolkit.check_access("user_session_validate", context, data_dict)
     user = context.get("user")
     if not user:
         raise toolkit.NotAuthorized("Have to be logged in")
-    return {"name": user}
+    user_obj = context["model"].User.get(user)
+    if user_obj is None:
+        raise toolkit.NotAuthorized("Have to be logged in")
+    return {"name": user_obj.name, "sysadmin": bool(user_obj.sysadmin)}
 
 
 @chained_action
