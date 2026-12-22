@@ -13,6 +13,7 @@ import superjson from 'superjson';
 import { createServerSideHelpers } from '@trpc/react-query/server';
 import { appRouter } from '@/server/api/root';
 import { getServerAuthSession } from '../../../server/auth';
+import { toPublicSession } from '@/utils/sessionPublic';
 
 export async function getServerSideProps(context: GetServerSidePropsContext) {
     const session = await getServerAuthSession(context);
@@ -44,7 +45,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     return {
         props: {
             trpcState: helpers.dehydrate(),
-            session,
+            session: toPublicSession(session),
         },
     };
 }

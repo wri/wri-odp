@@ -80,7 +80,7 @@ export default function DatasetV2Content({
 }: Props) {
     const { data: session } = useSession();
     const router = useRouter();
-    const showPendingIssues = !!session?.user.apikey && pendingExist && !isCurrentVersion;
+    const showPendingIssues = !!session?.user && pendingExist && !isCurrentVersion;
     const issues = api.dataset.getDatasetIssues.useQuery(
         { id: dataset.name },
         { enabled: showPendingIssues, retry: false }

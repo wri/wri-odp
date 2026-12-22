@@ -6,6 +6,7 @@ import {
   type DefaultSession,
   type User,
 } from 'next-auth';
+import { getToken } from 'next-auth/jwt';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import { env } from '@/env.mjs';
 import type { CkanResponse } from '@/schema/ckan.schema';
@@ -23,6 +24,7 @@ declare module 'next-auth' {
       id: string;
       email: string;
       username: string;
+      /** Present only on server-side sessions. Never sent to the browser. */
       apikey: string;
       sysadmin: boolean;
       //teams: { name: string; id: string }[]
@@ -37,6 +39,15 @@ declare module 'next-auth' {
     sysadmin: boolean;
     //teams: { name: string; id: string }[]
     image: string;
+  }
+}
+
+declare module 'next-auth/jwt' {
+  interface JWT {
+    apikey?: string;
+    sysadmin?: boolean;
+    username?: string;
+    image?: string;
   }
 }
 
@@ -121,7 +132,9 @@ export const authOptions: NextAuthOptions = {
         user: {
           ...session.user,
           name: token.name ? token.name : '',
-          apikey: token.apikey ? token.apikey : '',
+          // Keep the CKAN token on the encrypted JWT only. Projecting it here
+          // would expose it through GET /api/auth/session and page JavaScript.
+          apikey: '',
           // teams: token.teams ? token.teams : { name: '', id: '' },
           sysadmin: token?.sysadmin ? token.sysadmin : false,
           id: token.sub,
@@ -210,12 +223,29 @@ export const authOptions: NextAuthOptions = {
 
 /**
  * Wrapper for `getServerSession` so that you don't need to import the `authOptions` in every file.
+ * Reattaches the CKAN API token from the encrypted JWT for server-side CKAN calls.
  *
  * @see https://next-auth.js.org/configuration/nextjs
  */
-export const getServerAuthSession = (ctx: {
+export const getServerAuthSession = async (ctx: {
   req: GetServerSidePropsContext['req'];
   res: GetServerSidePropsContext['res'];
 }) => {
-  return getServerSession(ctx.req, ctx.res, authOptions);
+  const session = await getServerSession(ctx.req, ctx.res, authOptions);
+  if (!session?.user) {
+    return session;
+  }
+
+  const token = await getToken({
+    req: ctx.req,
+    secret: env.NEXTAUTH_SECRET ?? process.env.NEXTAUTH_SECRET,
+  });
+
+  return {
+    ...session,
+    user: {
+      ...session.user,
+      apikey: typeof token?.apikey === 'string' ? token.apikey : '',
+    },
+  };
 };

@@ -1,5 +1,6 @@
 import { type Session } from 'next-auth';
 import { SessionProvider } from 'next-auth/react';
+import { toPublicSession } from '@/utils/sessionPublic';
 import { type AppProps, type AppType } from 'next/app';
 import { Hydrate, QueryClient, QueryClientProvider } from 'react-query';
 import { Provider, useCreateStore } from '@/utils/store';
@@ -223,7 +224,11 @@ const MyApp: AppType<{ session: Session | null }> = ({
                     state={pageProps.dehydratedState}
                 >
                     <Provider createStore={createStore}>
-                        <SessionProvider session={session}>
+                        <SessionProvider
+                            session={
+                                session ? toPublicSession(session) : session
+                            }
+                        >
                             <ReactToastContainer />
                             <main className={`${acumin.variable} font-sans`}>
                                 <Component {...pageProps} />
