@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import SearchHeader from '../_shared/SearchHeader';
 import SelectFilter from '../_shared/SelectFilter';
 import { api } from '@/utils/api';
