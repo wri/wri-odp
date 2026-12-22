@@ -7,7 +7,7 @@ export function safeDownloadUrl(
     url: string | null | undefined,
     base: string
 ): string | null {
-    if (!url || !url.trim()) {
+    if (!url?.trim()) {
         return null;
     }
 
