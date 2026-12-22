@@ -604,12 +604,20 @@ class WriPlugin(plugins.SingletonPlugin):
             return app
         app._wri_login_guard = True
 
-        from ckanext.wri.logic import login_guard
+        from ckanext.wri.logic import login_guard, reset_guard
 
         @app.before_request
         def _wri_login_guard_before():
             request = toolkit.request
             if request.method != "POST":
+                return None
+            if reset_guard.is_reset_api_path(request.path):
+                email = reset_guard.email_from_request(request)
+                ip = login_guard.client_ip(request)
+                retry_after = reset_guard.retry_after(email, ip)
+                if retry_after:
+                    return reset_guard.too_many_requests_response(retry_after)
+                reset_guard.record_request(email, ip)
                 return None
             if not (
                 login_guard.is_login_api_path(request.path)

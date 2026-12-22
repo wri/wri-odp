@@ -291,9 +291,11 @@ def login_succeeded(request, response) -> bool:
     return False
 
 
-def too_many_requests_response(retry_after: int, api: bool):
+def too_many_requests_response(
+    retry_after: int, api: bool, message: Optional[str] = None
+):
     headers = {"Retry-After": str(max(retry_after, 1))}
-    message = "Too many login attempts. Try again later."
+    message = message or "Too many login attempts. Try again later."
     if api:
         body = json.dumps(
             {
