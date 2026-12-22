@@ -16,6 +16,10 @@ import {
   isSessionRevoked,
   revokeSession,
 } from '@/server/sessionRevocation';
+import {
+  checkCkanSession,
+  sysadminFromCkanSession,
+} from '@/server/ckanSession';
 
 /**
  * Module augmentation for `next-auth` types. Allows us to add custom properties to the `session`
@@ -57,28 +61,26 @@ declare module 'next-auth/jwt' {
   }
 }
 
-async function ckanSessionIsValid(apiKey: string): Promise<boolean> {
-  try {
-    const response = await fetch(
-      `${env.CKAN_URL}/api/3/action/user_session_validate`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: apiKey,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({}),
-      }
-    );
-    if (!response.ok) {
-      return false;
-    }
-    const payload = (await response.json()) as CkanResponse<{ name: string }>;
-    return payload.success === true;
-  } catch (error) {
-    console.error('Failed to validate CKAN session token', error);
-    return true;
+async function syncSessionFromCkan(token: {
+  sid?: string;
+  apikey?: string;
+  sysadmin?: boolean;
+}): Promise<void> {
+  if (isSessionRevoked(token.sid)) {
+    throw new Error('Session revoked');
   }
+  if (!token.apikey) {
+    token.sysadmin = false;
+    return;
+  }
+
+  const status = await checkCkanSession(token.apikey, env.CKAN_URL);
+  if (status.state === 'revoked') {
+    throw new Error('Session revoked');
+  }
+  // AUTH-04 keeps the login if CKAN is briefly unreachable. AUTH-05 still
+  // drops sysadmin unless CKAN currently confirms it.
+  token.sysadmin = sysadminFromCkanSession(status);
 }
 
 async function revokeCkanSession(
@@ -102,18 +104,6 @@ async function revokeCkanSession(
     });
   } catch (error) {
     console.error('Failed to revoke CKAN session token', error);
-  }
-}
-
-async function assertSessionActive(token: {
-  sid?: string;
-  apikey?: string;
-}): Promise<void> {
-  if (isSessionRevoked(token.sid)) {
-    throw new Error('Session revoked');
-  }
-  if (token.apikey && !(await ckanSessionIsValid(token.apikey))) {
-    throw new Error('Session revoked');
   }
 }
 
@@ -219,11 +209,11 @@ export const authOptions: NextAuthOptions = {
             sub: validUser.result.id,
             sid: token.sid ?? randomUUID(),
           };
-          await assertSessionActive(nextToken);
+          await syncSessionFromCkan(nextToken);
           return nextToken;
         }
       }
-      await assertSessionActive(token);
+      await syncSessionFromCkan(token);
       return token;
     },
     session: ({ session, token }) => {

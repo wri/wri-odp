@@ -1,0 +1,51 @@
+import type { CkanResponse } from '@/schema/ckan.schema';
+
+export type CkanSessionStatus =
+    | { state: 'active'; name: string; sysadmin: boolean }
+    | { state: 'revoked' }
+    | { state: 'unreachable' };
+
+type SessionValidateResult = {
+    name?: string;
+    sysadmin?: boolean;
+};
+
+export function sysadminFromCkanSession(
+    status: CkanSessionStatus
+): boolean {
+    return status.state === 'active' && status.sysadmin === true;
+}
+
+export async function checkCkanSession(
+    apiKey: string,
+    ckanUrl: string
+): Promise<CkanSessionStatus> {
+    try {
+        const response = await fetch(
+            `${ckanUrl}/api/3/action/user_session_validate`,
+            {
+                method: 'POST',
+                headers: {
+                    Authorization: apiKey,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({}),
+            }
+        );
+        if (!response.ok) {
+            return { state: 'revoked' };
+        }
+        const payload = (await response.json()) as CkanResponse<SessionValidateResult>;
+        if (payload.success !== true || typeof payload.result?.name !== 'string') {
+            return { state: 'revoked' };
+        }
+        return {
+            state: 'active',
+            name: payload.result.name,
+            sysadmin: payload.result.sysadmin === true,
+        };
+    } catch (error) {
+        console.error('Failed to validate CKAN session token', error);
+        return { state: 'unreachable' };
+    }
+}
