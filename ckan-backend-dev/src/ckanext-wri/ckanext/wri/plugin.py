@@ -23,6 +23,7 @@ from ckanext.wri.logic.action.datapusher import (
     datapusher_latest_task,
     datapusher_submit,
 )
+from ckanext.wri.logic.api_token import api_token_create
 from ckanext.wri.logic.action.create import (
     notification_create,
     pending_dataset_create,
@@ -142,6 +143,7 @@ class WriPlugin(plugins.SingletonPlugin):
     plugins.implements(plugins.IPackageController, inherit=True)
     plugins.implements(plugins.IResourceView, inherit=True)
     plugins.implements(plugins.IResourceController, inherit=True)
+    plugins.implements(plugins.IApiToken, inherit=True)
 
     # over-write issue delete api
     issue_action.issue_delete = issue_delete
@@ -325,7 +327,7 @@ class WriPlugin(plugins.SingletonPlugin):
             "group_create": group_create,
             "group_update": group_update,
             "group_patch": group_patch,
-            
+            "api_token_create": api_token_create,
         }
 
     # IPermissionLabels
@@ -575,6 +577,22 @@ class WriPlugin(plugins.SingletonPlugin):
     def can_view(self):
         return True
     
+
+
+    # IApiToken
+
+    def postprocess_api_token(self, data, jti, data_dict):
+        from ckanext.wri.logic.api_token import stamp_expiry
+
+        return stamp_expiry(data, jti, data_dict)
+
+    def preprocess_api_token(self, data):
+        from ckanext.wri.logic.api_token import enforce_expiry
+
+        return enforce_expiry(data)
+
+    def add_extra_fields(self, data_dict):
+        return data_dict
 
 
 class WriApiTracking(plugins.SingletonPlugin):

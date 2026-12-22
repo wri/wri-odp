@@ -1,0 +1,154 @@
+# encoding: utf-8
+"""API token expiry and rotation for AUTH-01.
+
+CKAN 2.11 mints JWTs with ``jti`` and ``iat`` only. PyJWT then accepts those
+tokens forever, and a captured ``Authorization`` header stays valid until
+someone revokes the row by hand. This module stamps ``exp`` on every new
+token and rejects tokens that are expired or that never received an ``exp``.
+"""
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Mapping, Optional
+
+import ckan.plugins.toolkit as toolkit
+from ckan.plugins.toolkit import chained_action
+
+log = logging.getLogger(__name__)
+
+# Interactive login tokens. Matches the NextAuth session lifetime.
+DEFAULT_SESSION_TTL_SECONDS = 12 * 60 * 60
+# User-created API tokens from api_token_create.
+DEFAULT_API_TTL_SECONDS = 7 * 24 * 60 * 60
+# Prefect / datapusher jobs can run for hours.
+DEFAULT_SERVICE_TTL_SECONDS = 24 * 60 * 60
+
+SESSION_TOKEN_NAMES = frozenset({"frontend_token"})
+SERVICE_TOKEN_NAMES = frozenset({"datapusher", "datapusher_force"})
+ROTATING_TOKEN_NAMES = SESSION_TOKEN_NAMES | SERVICE_TOKEN_NAMES
+
+
+def _config_int(key: str, default: int) -> int:
+    raw = toolkit.config.get(key, default)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        log.warning("Invalid %s=%r; using default %s", key, raw, default)
+        return default
+    if value <= 0:
+        log.warning("Non-positive %s=%r; using default %s", key, raw, default)
+        return default
+    return value
+
+
+def session_ttl_seconds() -> int:
+    return _config_int(
+        "ckanext.wri.api_token.session_ttl", DEFAULT_SESSION_TTL_SECONDS
+    )
+
+
+def api_ttl_seconds() -> int:
+    return _config_int("ckanext.wri.api_token.ttl", DEFAULT_API_TTL_SECONDS)
+
+
+def service_ttl_seconds() -> int:
+    return _config_int(
+        "ckanext.wri.api_token.service_ttl", DEFAULT_SERVICE_TTL_SECONDS
+    )
+
+
+def ttl_for_name(name: Optional[str]) -> int:
+    if name in SESSION_TOKEN_NAMES:
+        return session_ttl_seconds()
+    if name in SERVICE_TOKEN_NAMES:
+        return service_ttl_seconds()
+    return api_ttl_seconds()
+
+
+def stamp_expiry(
+    data: dict[str, Any], jti: str, data_dict: dict[str, Any]
+) -> dict[str, Any]:
+    """Add ``exp`` to the JWT payload CKAN is about to encode."""
+    now = int(time.time())
+    issued_at = data.get("iat")
+    try:
+        issued_at_int = int(issued_at) if issued_at is not None else now
+    except (TypeError, ValueError):
+        issued_at_int = now
+    ttl = ttl_for_name(data_dict.get("name"))
+    data = dict(data)
+    data["exp"] = issued_at_int + ttl
+    return data
+
+
+def enforce_expiry(data: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Drop tokens that are expired or that were minted without ``exp``.
+
+    Returning a mapping without ``jti`` makes CKAN treat the request as
+    unauthenticated. Tokens minted before this change have no ``exp`` and
+    are rejected immediately so a captured credential cannot outlive deploy.
+    """
+    if not data or "jti" not in data:
+        return data
+
+    exp = data.get("exp")
+    if exp is None:
+        log.info("Rejecting API token %s with no exp claim", data.get("jti"))
+        return {}
+    try:
+        exp = int(exp)
+    except (TypeError, ValueError):
+        log.info("Rejecting API token %s with invalid exp", data.get("jti"))
+        return {}
+
+    if exp <= int(time.time()):
+        log.info("Rejecting expired API token %s", data.get("jti"))
+        return {}
+    return data
+
+
+def revoke_tokens_named(context: dict[str, Any], user: str, name: str) -> None:
+    """Revoke every existing token with this name for ``user``."""
+    list_context = dict(context)
+    list_context["ignore_auth"] = True
+    try:
+        tokens = toolkit.get_action("api_token_list")(
+            list_context, {"user_id": user}
+        )
+    except Exception:
+        log.exception("Could not list API tokens for %s", user)
+        return
+
+    for token in tokens or []:
+        if token.get("name") != name:
+            continue
+        jti = token.get("id")
+        if not jti:
+            continue
+        try:
+            toolkit.get_action("api_token_revoke")(list_context, {"jti": jti})
+        except Exception:
+            log.exception("Could not revoke API token %s", jti)
+
+
+def mint_rotated_token(
+    context: Optional[dict[str, Any]], user: str, name: str
+) -> Optional[str]:
+    """Create a fresh token, revoking earlier tokens with the same name."""
+    ctx = dict(context or {})
+    ctx["ignore_auth"] = True
+    created = toolkit.get_action("api_token_create")(
+        ctx, {"user": user, "name": name}
+    )
+    return created.get("token") if created else None
+
+
+@chained_action
+def api_token_create(next_func, context, data_dict):
+    """Rotate session and service tokens so a new mint invalidates the old one."""
+    name = data_dict.get("name")
+    user = data_dict.get("user") or context.get("user")
+    if name in ROTATING_TOKEN_NAMES and user:
+        revoke_tokens_named(context, user, name)
+    return next_func(context, data_dict)
