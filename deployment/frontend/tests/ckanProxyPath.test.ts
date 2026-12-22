@@ -12,6 +12,9 @@ describe('resolveCkanProxyPath', () => {
         expect(
             resolveCkanProxyPath(['api', 'action', 'datastore_search_sql'])
         ).toBe('/api/action/datastore_search_sql');
+        expect(
+            resolveCkanProxyPath('///api/3/action/package_show///')
+        ).toBe('/api/3/action/package_show');
     });
 
     it('rejects paths outside the CKAN Action API', () => {

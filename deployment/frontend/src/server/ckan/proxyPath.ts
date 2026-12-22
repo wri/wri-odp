@@ -1,4 +1,17 @@
 const ACTION_PATH = /^\/api\/(?:3\/)?action\/[a-z][a-z0-9_]*$/;
+const SLASH = 47;
+
+function trimSlashes(value: string): string {
+    let start = 0;
+    let end = value.length;
+    while (start < end && value.charCodeAt(start) === SLASH) {
+        start += 1;
+    }
+    while (end > start && value.charCodeAt(end - 1) === SLASH) {
+        end -= 1;
+    }
+    return value.slice(start, end);
+}
 
 function decodePathSegment(part: string): string | null {
     if (!part) {
@@ -32,7 +45,7 @@ export function resolveCkanProxyPath(
     const raw = Array.isArray(pathParam)
         ? pathParam.join('/')
         : (pathParam ?? '');
-    const trimmed = raw.replace(/^\/+/, '').replace(/\/+$/, '');
+    const trimmed = trimSlashes(raw);
     if (!trimmed) {
         return null;
     }
