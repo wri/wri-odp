@@ -11,6 +11,11 @@ import CredentialsProvider from 'next-auth/providers/credentials';
 import { env } from '@/env.mjs';
 import type { CkanResponse } from '@/schema/ckan.schema';
 import AzureAdProvider from 'next-auth/providers/azure-ad';
+import { randomUUID } from 'crypto';
+import {
+  isSessionRevoked,
+  revokeSession,
+} from '@/server/sessionRevocation';
 
 /**
  * Module augmentation for `next-auth` types. Allows us to add custom properties to the `session`
@@ -48,6 +53,67 @@ declare module 'next-auth/jwt' {
     sysadmin?: boolean;
     username?: string;
     image?: string;
+    sid?: string;
+  }
+}
+
+async function ckanSessionIsValid(apiKey: string): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `${env.CKAN_URL}/api/3/action/user_session_validate`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      }
+    );
+    if (!response.ok) {
+      return false;
+    }
+    const payload = (await response.json()) as CkanResponse<{ name: string }>;
+    return payload.success === true;
+  } catch (error) {
+    console.error('Failed to validate CKAN session token', error);
+    return true;
+  }
+}
+
+async function revokeCkanSession(
+  apiKey: string | undefined,
+  userId: string | undefined
+): Promise<void> {
+  if (!userId) {
+    return;
+  }
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (apiKey) {
+      headers.Authorization = apiKey;
+    }
+    await fetch(`${env.CKAN_URL}/api/3/action/user_logout`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ id: userId }),
+    });
+  } catch (error) {
+    console.error('Failed to revoke CKAN session token', error);
+  }
+}
+
+async function assertSessionActive(token: {
+  sid?: string;
+  apikey?: string;
+}): Promise<void> {
+  if (isSessionRevoked(token.sid)) {
+    throw new Error('Session revoked');
+  }
+  if (token.apikey && !(await ckanSessionIsValid(token.apikey))) {
+    throw new Error('Session revoked');
   }
 }
 
@@ -74,6 +140,18 @@ export const authOptions: NextAuthOptions = {
   jwt: {
     maxAge: CKAN_SESSION_TTL_SECONDS,
   },
+  events: {
+    async signOut({ token }) {
+      revokeSession(
+        typeof token?.sid === 'string' ? token.sid : undefined,
+        typeof token?.exp === 'number' ? token.exp : undefined
+      );
+      await revokeCkanSession(
+        typeof token?.apikey === 'string' ? token.apikey : undefined,
+        typeof token?.sub === 'string' ? token.sub : undefined
+      );
+    },
+  },
   callbacks: {
     async redirect({ url, baseUrl }) {
       return url.startsWith(baseUrl) ? url : baseUrl;
@@ -81,6 +159,7 @@ export const authOptions: NextAuthOptions = {
     async jwt({ token, user, account }) {
       if (user) {
         token.apikey = user.apikey;
+        token.sid = token.sid ?? randomUUID();
         // token.teams = user.teams
         token.sysadmin = user.sysadmin;
       }
@@ -134,9 +213,17 @@ export const authOptions: NextAuthOptions = {
             apikey: validUser.result.frontend_token,
           };
 
-          return { ...token, ...user, sub: validUser.result.id };
+          const nextToken = {
+            ...token,
+            ...user,
+            sub: validUser.result.id,
+            sid: token.sid ?? randomUUID(),
+          };
+          await assertSessionActive(nextToken);
+          return nextToken;
         }
       }
+      await assertSessionActive(token);
       return token;
     },
     session: ({ session, token }) => {
