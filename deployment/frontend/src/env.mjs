@@ -45,6 +45,7 @@ export const env = createEnv({
         PREFECT_INTERNAL_URL: z.string(),
         OSANO_URL: z.string(),
         GFW_DATA_API_KEY: z.string().optional(),
+        REDIS_URL: z.string().optional(),
     },
 
     /**
@@ -99,6 +100,7 @@ export const env = createEnv({
         NEXT_PUBLIC_HOTJAR_ID: process.env.NEXT_PUBLIC_HOTJAR_ID,
         OSANO_URL: process.env.OSANO_URL,
         GFW_DATA_API_KEY: process.env.GFW_DATA_API_KEY,
+        REDIS_URL: process.env.REDIS_URL,
         NEXT_PUBLIC_WRI_PRIVACY_POLICY_URL:
             process.env.NEXT_PUBLIC_WRI_PRIVACY_POLICY_URL ||
             'https://www.wri.org/about/privacy-policy?sitename=WRI%20Data%20Explorer&osanoid=c2a89d08-4931-4ad0-99cb-8d3aa022aaec',

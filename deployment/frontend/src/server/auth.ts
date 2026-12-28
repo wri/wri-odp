@@ -71,7 +71,7 @@ async function syncSessionFromCkan(token: {
   apikey?: string;
   sysadmin?: boolean;
 }): Promise<void> {
-  if (isSessionRevoked(token.sid)) {
+  if (await isSessionRevoked(token.sid)) {
     throw new Error('Session revoked');
   }
   if (!token.apikey) {
@@ -137,7 +137,7 @@ export const authOptions: NextAuthOptions = {
   },
   events: {
     async signOut({ token }) {
-      revokeSession(
+      await revokeSession(
         typeof token?.sid === 'string' ? token.sid : undefined,
         typeof token?.exp === 'number' ? token.exp : undefined
       );
