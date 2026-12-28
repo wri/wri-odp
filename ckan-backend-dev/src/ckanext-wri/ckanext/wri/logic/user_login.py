@@ -59,6 +59,10 @@ def user_login(next_func, context, data_dict):
 
     login_id = data_dict.get("id")
     password = data_dict.get("password")
+    if login_id is not None and not isinstance(login_id, str):
+        return _generic_error()
+    if password is not None and not isinstance(password, str):
+        return _generic_error()
     if not login_id or not password:
         return next_func(context, data_dict)
 

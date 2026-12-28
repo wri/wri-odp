@@ -131,6 +131,21 @@ def test_failed_password_login_keeps_existing_frontend_token(test_request_contex
         assert owner.name == user["name"]
 
 
+@pytest.mark.usefixtures("with_plugins")
+def test_non_string_credentials_return_the_generic_error(test_request_context):
+    if not plugins.plugin_loaded("auth"):
+        pytest.skip("ckanext-auth is not loaded")
+
+    with test_request_context():
+        for data_dict in (
+            {"id": 42, "password": "wrong"},
+            {"id": ["alice"], "password": "wrong"},
+            {"id": "alice", "password": ["wrong"]},
+        ):
+            result = get_action("user_login")({}, data_dict)
+            assert "errors" in result
+
+
 @pytest.mark.ckan_config("ckanext.auth.include_frontend_login_token", True)
 @pytest.mark.usefixtures("with_plugins")
 def test_successful_password_login_rotates_frontend_token(test_request_context):
