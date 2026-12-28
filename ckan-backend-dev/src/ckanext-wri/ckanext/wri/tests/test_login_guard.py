@@ -1,8 +1,12 @@
+from types import SimpleNamespace
+
 import pytest
+from flask import Flask
 from ckan import model
 import ckan.tests.factories as factories
 
 from ckanext.wri.logic import login_guard
+from ckanext.wri.plugin import WriPlugin
 
 
 def setup_function():
@@ -146,6 +150,26 @@ def test_username_and_email_share_one_account_limit():
         login_guard.lock_retry_after(login_guard.canonical_account(email), ip)
         > 0
     )
+
+
+def test_non_string_identifiers_do_not_break_the_login_guard(monkeypatch):
+    monkeypatch.setattr(login_guard, "_redis", lambda: None)
+    app = Flask(__name__)
+    app.add_url_rule(
+        "/api/3/action/user_login",
+        "login",
+        lambda: ({"success": False}, 403),
+        methods=["POST"],
+    )
+    WriPlugin.make_middleware(SimpleNamespace(), app, {})
+    client = app.test_client()
+
+    for body in (
+        {"id": 42, "password": "wrong"},
+        {"id": ["alice"], "password": "wrong"},
+        {"login": {"name": "alice"}, "password": "wrong"},
+    ):
+        assert client.post("/api/3/action/user_login", json=body).status_code == 403
 
 
 def test_login_paths_match_prefixed_and_unprefixed_urls():

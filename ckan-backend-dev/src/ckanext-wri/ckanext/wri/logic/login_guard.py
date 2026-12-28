@@ -67,8 +67,8 @@ def lockout_seconds() -> int:
     )
 
 
-def normalize_account(value: Optional[str]) -> str:
-    return (value or "").strip().lower()
+def normalize_account(value: Any) -> str:
+    return value.strip().lower() if isinstance(value, str) else ""
 
 
 def _parse_ip(value: Optional[str]) -> Optional[str]:
