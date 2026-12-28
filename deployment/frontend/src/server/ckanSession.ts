@@ -33,7 +33,12 @@ export async function checkCkanSession(
             }
         );
         if (!response.ok) {
-            return { state: 'revoked' };
+            return {
+                state:
+                    response.status === 401 || response.status === 403
+                        ? 'revoked'
+                        : 'unreachable',
+            };
         }
         const payload = (await response.json()) as CkanResponse<SessionValidateResult>;
         if (payload.success !== true || typeof payload.result?.name !== 'string') {
