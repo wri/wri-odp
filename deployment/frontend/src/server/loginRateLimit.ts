@@ -1,3 +1,5 @@
+import { createBoundedRateLimitStore } from '@/server/boundedRateLimitStore';
+
 type AttemptState = {
     failures: number;
     windowStart: number;
@@ -12,8 +14,8 @@ const DELAY_AFTER = 3;
 const DELAY_STEP_MS = 400;
 const DELAY_CAP_MS = 2000;
 
-const accountAttempts = new Map<string, AttemptState>();
-const ipAttempts = new Map<string, AttemptState>();
+const accountAttempts = createBoundedRateLimitStore<AttemptState>(WINDOW_MS);
+const ipAttempts = createBoundedRateLimitStore<AttemptState>(WINDOW_MS);
 
 export const LOGIN_LOCKOUT_MESSAGE =
     'Too many login attempts. Try again later.';
@@ -26,25 +28,8 @@ function freshState(): AttemptState {
     return { failures: 0, windowStart: now(), lockedUntil: 0 };
 }
 
-function getState(store: Map<string, AttemptState>, key: string): AttemptState {
-    const current = store.get(key);
-    const ts = now();
-    if (!current) {
-        const created = freshState();
-        store.set(key, created);
-        return created;
-    }
-    if (current.lockedUntil && current.lockedUntil <= ts) {
-        const reset = freshState();
-        store.set(key, reset);
-        return reset;
-    }
-    if (!current.lockedUntil && ts - current.windowStart > WINDOW_MS) {
-        const reset = freshState();
-        store.set(key, reset);
-        return reset;
-    }
-    return current;
+function isLocked(state: AttemptState | undefined, ts: number): boolean {
+    return Boolean(state && state.lockedUntil > ts);
 }
 
 export function normalizeAccount(value: unknown): string {
@@ -65,11 +50,15 @@ export function clientIp(req: {
 
 export function loginRetryAfter(ip: string, account: string): number {
     const ts = now();
-    const ipState = getState(ipAttempts, ip);
-    const accountState = account
-        ? getState(accountAttempts, account)
-        : freshState();
-    const lockedUntil = Math.max(ipState.lockedUntil, accountState.lockedUntil);
+    const ipState = ipAttempts.peek(ip);
+    if (ipState && isLocked(ipState, ts)) {
+        return Math.ceil((ipState.lockedUntil - ts) / 1000);
+    }
+    const accountState = account ? accountAttempts.peek(account) : undefined;
+    const lockedUntil = Math.max(
+        ipState?.lockedUntil ?? 0,
+        accountState?.lockedUntil ?? 0
+    );
     if (lockedUntil > ts) {
         return Math.ceil((lockedUntil - ts) / 1000);
     }
@@ -77,11 +66,11 @@ export function loginRetryAfter(ip: string, account: string): number {
 }
 
 export function loginFailureDelayMs(ip: string, account: string): number {
-    const ipState = getState(ipAttempts, ip);
+    const ipFailures = ipAttempts.peek(ip)?.failures ?? 0;
     const accountFailures = account
-        ? getState(accountAttempts, account).failures
+        ? (accountAttempts.peek(account)?.failures ?? 0)
         : 0;
-    const failures = Math.max(ipState.failures, accountFailures);
+    const failures = Math.max(ipFailures, accountFailures);
     if (failures < DELAY_AFTER) {
         return 0;
     }
@@ -89,11 +78,11 @@ export function loginFailureDelayMs(ip: string, account: string): number {
 }
 
 function bumpFailure(
-    store: Map<string, AttemptState>,
+    store: ReturnType<typeof createBoundedRateLimitStore<AttemptState>>,
     key: string,
     maxFailures: number
 ): void {
-    const state = getState(store, key);
+    const state = store.peek(key) ?? freshState();
     state.failures += 1;
     if (state.failures >= maxFailures) {
         state.lockedUntil = now() + LOCKOUT_MS;
@@ -102,8 +91,9 @@ function bumpFailure(
 }
 
 export function recordLoginFailure(ip: string, account: string): void {
+    const ipAlreadyLocked = isLocked(ipAttempts.peek(ip), now());
     bumpFailure(ipAttempts, ip, MAX_IP_FAILURES);
-    if (account) {
+    if (account && !ipAlreadyLocked) {
         bumpFailure(accountAttempts, account, MAX_ACCOUNT_FAILURES);
     }
 }
@@ -112,6 +102,13 @@ export function recordLoginSuccess(account: string): void {
     if (account) {
         accountAttempts.delete(account);
     }
+}
+
+export function loginRateLimitSizeForTests(): {
+    accounts: number;
+    ips: number;
+} {
+    return { accounts: accountAttempts.size(), ips: ipAttempts.size() };
 }
 
 export function resetLoginRateLimitForTests(): void {

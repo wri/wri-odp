@@ -1,3 +1,5 @@
+import { createBoundedRateLimitStore } from '@/server/boundedRateLimitStore';
+
 type RequestState = {
     count: number;
     windowStart: number;
@@ -9,8 +11,8 @@ const MAX_IP_REQUESTS = 10;
 const WINDOW_MS = 15 * 60 * 1000;
 const LOCKOUT_MS = 15 * 60 * 1000;
 
-const emailRequests = new Map<string, RequestState>();
-const ipRequests = new Map<string, RequestState>();
+const emailRequests = createBoundedRateLimitStore<RequestState>(WINDOW_MS);
+const ipRequests = createBoundedRateLimitStore<RequestState>(WINDOW_MS);
 
 export const RESET_LOCKOUT_MESSAGE =
     'Too many password reset requests. Try again later.';
@@ -23,32 +25,21 @@ function freshState(): RequestState {
     return { count: 0, windowStart: now(), lockedUntil: 0 };
 }
 
-function getState(store: Map<string, RequestState>, key: string): RequestState {
-    const current = store.get(key);
-    const ts = now();
-    if (!current) {
-        const created = freshState();
-        store.set(key, created);
-        return created;
-    }
-    if (current.lockedUntil && current.lockedUntil <= ts) {
-        const reset = freshState();
-        store.set(key, reset);
-        return reset;
-    }
-    if (!current.lockedUntil && ts - current.windowStart > WINDOW_MS) {
-        const reset = freshState();
-        store.set(key, reset);
-        return reset;
-    }
-    return current;
+function isLocked(state: RequestState | undefined, ts: number): boolean {
+    return Boolean(state && state.lockedUntil > ts);
 }
 
 export function resetRetryAfter(ip: string, email: string): number {
     const ts = now();
-    const ipState = getState(ipRequests, ip);
-    const emailState = email ? getState(emailRequests, email) : freshState();
-    const lockedUntil = Math.max(ipState.lockedUntil, emailState.lockedUntil);
+    const ipState = ipRequests.peek(ip);
+    if (ipState && isLocked(ipState, ts)) {
+        return Math.ceil((ipState.lockedUntil - ts) / 1000);
+    }
+    const emailState = email ? emailRequests.peek(email) : undefined;
+    const lockedUntil = Math.max(
+        ipState?.lockedUntil ?? 0,
+        emailState?.lockedUntil ?? 0
+    );
     if (lockedUntil > ts) {
         return Math.ceil((lockedUntil - ts) / 1000);
     }
@@ -56,11 +47,11 @@ export function resetRetryAfter(ip: string, email: string): number {
 }
 
 function bumpRequest(
-    store: Map<string, RequestState>,
+    store: ReturnType<typeof createBoundedRateLimitStore<RequestState>>,
     key: string,
     maxRequests: number
 ): void {
-    const state = getState(store, key);
+    const state = store.peek(key) ?? freshState();
     state.count += 1;
     if (state.count >= maxRequests) {
         state.lockedUntil = now() + LOCKOUT_MS;
@@ -69,10 +60,18 @@ function bumpRequest(
 }
 
 export function recordResetRequest(ip: string, email: string): void {
+    const ipAlreadyLocked = isLocked(ipRequests.peek(ip), now());
     bumpRequest(ipRequests, ip, MAX_IP_REQUESTS);
-    if (email) {
+    if (email && !ipAlreadyLocked) {
         bumpRequest(emailRequests, email, MAX_EMAIL_REQUESTS);
     }
+}
+
+export function resetRateLimitSizeForTests(): {
+    emails: number;
+    ips: number;
+} {
+    return { emails: emailRequests.size(), ips: ipRequests.size() };
 }
 
 export function resetResetRateLimitForTests(): void {
