@@ -162,6 +162,8 @@ docker exec -it ckan-wri ckan -c /srv/app/production.ini user add ckan_admin \
 docker exec -it ckan-wri ckan -c /srv/app/production.ini sysadmin add ckan_admin
 
 # Generate API token — copy the output
+# local-dev-token is a persistent credential and expires after
+# ckanext.wri.api_token.persistent_ttl (365 days by default).
 docker exec -it ckan-wri ckan -c /srv/app/production.ini user token add ckan_admin local-dev-token
 ```
 
@@ -171,7 +173,7 @@ The `ckan_admin` sysadmin is also used by the CKAN backend to dynamically genera
 
 ### 6. Register the CKAN API token in Prefect
 
-The migration app reads the CKAN API key from a Prefect **Secret block** named `ckan-api-key-dev` at startup.
+The migration app reads the CKAN API key from a Prefect **Secret block** named `ckan-api-key-dev` at startup. After AUTH-01, mint that token with a persistent name such as `ckan-api-key-dev` and replace the Secret before the persistent TTL elapses. Existing tokens without `exp` keep working until their synthetic lifetime from `iat` ends.
 
 Open the Prefect UI at **http://localhost:4200** and create it:
 

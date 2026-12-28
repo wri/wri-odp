@@ -50,6 +50,8 @@ kubectl_cmd rollout status "$FRONTEND_DEPLOY" --timeout=300s
 echo "==> Done"
 echo "Token name prefix: ${TOKEN_NAME}"
 echo "Store this token in wri-odp-secrets (${NS}) so the next deploy does not revert it."
+echo "Also replace the Prefect Secret ckan-api-key-<env> if migrations use this admin credential."
+echo "Persistent admin tokens expire after ckanext.wri.api_token.persistent_ttl."
 echo ""
 echo "Verify from a CKAN port-forward:"
 echo "  export SYS_ADMIN_API_KEY='${NEW_TOKEN}'"
