@@ -98,3 +98,24 @@ def test_frontend_token_is_rotated_on_create():
     owner = get_user_from_token(second["token"], update_access_time=False)
     assert owner is not None
     assert owner.name == user["name"]
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_datapusher_token_is_not_rotated_on_create():
+    user = factories.User()
+    context = {"ignore_auth": True, "user": user["name"]}
+    first = get_action("api_token_create")(
+        context, {"user": user["name"], "name": "datapusher"}
+    )
+    second = get_action("api_token_create")(
+        context, {"user": user["name"], "name": "datapusher"}
+    )
+    tokens = get_action("api_token_list")(context, {"user_id": user["name"]})
+    datapusher = [token for token in tokens if token["name"] == "datapusher"]
+    assert len(datapusher) == 2
+    first_owner = get_user_from_token(first["token"], update_access_time=False)
+    second_owner = get_user_from_token(second["token"], update_access_time=False)
+    assert first_owner is not None
+    assert second_owner is not None
+    assert first_owner.name == user["name"]
+    assert second_owner.name == user["name"]

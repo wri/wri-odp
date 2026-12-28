@@ -27,7 +27,9 @@ DEFAULT_SERVICE_TTL_SECONDS = 24 * 60 * 60
 
 SESSION_TOKEN_NAMES = frozenset({"frontend_token"})
 SERVICE_TOKEN_NAMES = frozenset({"datapusher", "datapusher_force"})
-ROTATING_TOKEN_NAMES = SESSION_TOKEN_NAMES | SERVICE_TOKEN_NAMES
+# Session tokens rotate on login. Service tokens stay independent so
+# concurrent Prefect jobs keep the credential they were given until expiry.
+ROTATING_TOKEN_NAMES = SESSION_TOKEN_NAMES
 
 
 def _config_int(key: str, default: int) -> int:
@@ -136,7 +138,7 @@ def revoke_tokens_named(context: dict[str, Any], user: str, name: str) -> None:
 def mint_rotated_token(
     context: Optional[dict[str, Any]], user: str, name: str
 ) -> Optional[str]:
-    """Create a fresh token, revoking earlier tokens with the same name."""
+    """Create a fresh token. Session names also revoke earlier tokens."""
     ctx = dict(context or {})
     ctx["ignore_auth"] = True
     created = toolkit.get_action("api_token_create")(
@@ -162,7 +164,7 @@ def user_session_validate(
 
 @chained_action
 def api_token_create(next_func, context, data_dict):
-    """Rotate session and service tokens so a new mint invalidates the old one."""
+    """Rotate session tokens so a new login invalidates the previous one."""
     name = data_dict.get("name")
     user = data_dict.get("user") or context.get("user")
     if name in ROTATING_TOKEN_NAMES and user:
