@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    clientIp,
     loginRetryAfter,
     loginRateLimitSizeForTests,
     normalizeAccount,
@@ -19,6 +20,27 @@ describe('loginRateLimit', () => {
 
     it('normalizes account identifiers', () => {
         expect(normalizeAccount('  Admin@WRI.ORG ')).toBe('admin@wri.org');
+    });
+
+    it('trusts forwarded client IPs only from a private proxy hop', () => {
+        expect(
+            clientIp({
+                headers: { 'x-forwarded-for': '203.0.113.40, 10.0.0.8' },
+                socket: { remoteAddress: '10.0.0.8' },
+            })
+        ).toBe('203.0.113.40');
+        expect(
+            clientIp({
+                headers: { 'x-forwarded-for': '1.2.3.4' },
+                socket: { remoteAddress: '8.8.8.8' },
+            })
+        ).toBe('8.8.8.8');
+        expect(
+            clientIp({
+                headers: { 'x-forwarded-for': 'not-an-ip' },
+                socket: { remoteAddress: '10.0.0.8' },
+            })
+        ).toBe('10.0.0.8');
     });
 
     it('locks an account after five failures', () => {

@@ -1,3 +1,4 @@
+import { isIP } from 'net';
 import { createBoundedRateLimitStore } from '@/server/boundedRateLimitStore';
 
 type AttemptState = {
@@ -36,16 +37,67 @@ export function normalizeAccount(value: unknown): string {
     return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
+function parseIp(value: string | undefined): string | null {
+    if (!value) {
+        return null;
+    }
+    let candidate = value.trim();
+    if (candidate.startsWith('[') && candidate.endsWith(']')) {
+        candidate = candidate.slice(1, -1);
+    }
+    candidate = candidate.split('%')[0] ?? candidate;
+    if (candidate.toLowerCase().startsWith('::ffff:')) {
+        const mapped = candidate.slice(7);
+        if (isIP(mapped) === 4) {
+            return mapped;
+        }
+    }
+    return isIP(candidate) ? candidate : null;
+}
+
+function ipv4ToInt(ip: string): number {
+    return ip.split('.').reduce((acc, octet) => (acc << 8) + Number(octet), 0) >>> 0;
+}
+
+function isTrustedProxy(ip: string): boolean {
+    if (isIP(ip) === 4) {
+        const value = ipv4ToInt(ip);
+        const inRange = (start: string, bits: number) => {
+            const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+            return (value & mask) === (ipv4ToInt(start) & mask);
+        };
+        return (
+            inRange('10.0.0.0', 8) ||
+            inRange('172.16.0.0', 12) ||
+            inRange('192.168.0.0', 16) ||
+            inRange('127.0.0.0', 8) ||
+            inRange('169.254.0.0', 16)
+        );
+    }
+    const normalized = ip.toLowerCase();
+    return (
+        normalized === '::1' ||
+        normalized.startsWith('fc') ||
+        normalized.startsWith('fd') ||
+        normalized.startsWith('fe8') ||
+        normalized.startsWith('fe9') ||
+        normalized.startsWith('fea') ||
+        normalized.startsWith('feb')
+    );
+}
+
 export function clientIp(req: {
     headers: Record<string, string | string[] | undefined>;
     socket?: { remoteAddress?: string };
 }): string {
+    const remote = parseIp(req.socket?.remoteAddress) ?? 'unknown';
+    if (remote === 'unknown' || !isTrustedProxy(remote)) {
+        return remote;
+    }
     const forwarded = req.headers['x-forwarded-for'];
     const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-    if (raw) {
-        return raw.split(',')[0]?.trim() || 'unknown';
-    }
-    return req.socket?.remoteAddress || 'unknown';
+    const candidate = parseIp(raw?.split(',')[0]);
+    return candidate ?? remote;
 }
 
 export function loginRetryAfter(ip: string, account: string): number {
