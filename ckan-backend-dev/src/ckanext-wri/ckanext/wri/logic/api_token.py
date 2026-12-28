@@ -4,7 +4,8 @@
 CKAN 2.11 mints JWTs with ``jti`` and ``iat`` only. PyJWT then accepts those
 tokens forever, and a captured ``Authorization`` header stays valid until
 someone revokes the row by hand. This module stamps ``exp`` on every new
-token and rejects tokens that are expired or that never received an ``exp``.
+token and rejects tokens that are expired. Legacy tokens without ``exp``
+remain valid until a synthetic lifetime from ``iat`` elapses.
 """
 from __future__ import annotations
 
@@ -25,9 +26,22 @@ DEFAULT_SESSION_TTL_SECONDS = 12 * 60 * 60
 DEFAULT_API_TTL_SECONDS = 7 * 24 * 60 * 60
 # Prefect / datapusher jobs can run for hours.
 DEFAULT_SERVICE_TTL_SECONDS = 24 * 60 * 60
+# Static admin credentials stored in frontend and Prefect secrets.
+DEFAULT_PERSISTENT_TTL_SECONDS = 365 * 24 * 60 * 60
 
 SESSION_TOKEN_NAMES = frozenset({"frontend_token"})
 SERVICE_TOKEN_NAMES = frozenset({"datapusher", "datapusher_force"})
+PERSISTENT_TOKEN_NAMES = frozenset(
+    {
+        "frontend-sysadmin",
+        "local-dev-token",
+        "ckan-api-key",
+        "ckan-api-key-dev",
+        "ckan-api-key-staging",
+        "ckan-api-key-prod",
+    }
+)
+PERSISTENT_TOKEN_PREFIXES = ("frontend-sysadmin-", "ckan-api-key-")
 # Session tokens rotate on login. Service tokens stay independent so
 # concurrent Prefect jobs keep the credential they were given until expiry.
 ROTATING_TOKEN_NAMES = SESSION_TOKEN_NAMES
@@ -62,12 +76,75 @@ def service_ttl_seconds() -> int:
     )
 
 
+def persistent_ttl_seconds() -> int:
+    return _config_int(
+        "ckanext.wri.api_token.persistent_ttl", DEFAULT_PERSISTENT_TTL_SECONDS
+    )
+
+
+def is_persistent_token_name(name: Optional[str]) -> bool:
+    if not name:
+        return False
+    if name in PERSISTENT_TOKEN_NAMES:
+        return True
+    return name.startswith(PERSISTENT_TOKEN_PREFIXES)
+
+
 def ttl_for_name(name: Optional[str]) -> int:
     if name in SESSION_TOKEN_NAMES:
         return session_ttl_seconds()
     if name in SERVICE_TOKEN_NAMES:
         return service_ttl_seconds()
+    if is_persistent_token_name(name):
+        return persistent_ttl_seconds()
     return api_ttl_seconds()
+
+
+def _token_name(jti: Optional[str]) -> Optional[str]:
+    if not jti:
+        return None
+    try:
+        from ckan.model import ApiToken
+
+        token = ApiToken.get(jti)
+    except Exception:
+        log.debug("Could not look up API token %s", jti, exc_info=True)
+        return None
+    return token.name if token is not None else None
+
+
+def _issued_at(data: Mapping[str, Any]) -> Optional[int]:
+    raw = data.get("iat")
+    try:
+        return int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _enforce_legacy_expiry(data: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Keep pre-expiry tokens usable until a synthetic lifetime elapses.
+
+    Existing SYS_ADMIN and Prefect secrets were minted without ``exp``.
+    Rejecting them on deploy would break those consumers, which have no
+    renewal path. Apply the stored token name's TTL from ``iat`` instead.
+    Unknown names use the persistent TTL so an in-use admin secret is not
+    cut over immediately.
+    """
+    jti = data.get("jti")
+    issued_at = _issued_at(data)
+    if issued_at is None:
+        log.info("Rejecting API token %s with no exp or iat", jti)
+        return {}
+    name = _token_name(str(jti) if jti else None)
+    ttl = ttl_for_name(name) if name else persistent_ttl_seconds()
+    if issued_at + ttl <= int(time.time()):
+        log.info("Rejecting legacy API token %s past synthetic expiry", jti)
+        return {}
+    log.warning(
+        "Accepting legacy API token %s without exp; rotate it before synthetic expiry",
+        jti,
+    )
+    return data
 
 
 def stamp_expiry(
@@ -87,19 +164,19 @@ def stamp_expiry(
 
 
 def enforce_expiry(data: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Drop tokens that are expired or that were minted without ``exp``.
+    """Drop tokens that are expired.
 
     Returning a mapping without ``jti`` makes CKAN treat the request as
-    unauthenticated. Tokens minted before this change have no ``exp`` and
-    are rejected immediately so a captured credential cannot outlive deploy.
+    unauthenticated. Tokens minted before this change have no ``exp``; they
+    stay valid until a synthetic lifetime from ``iat`` elapses so operators
+    can rotate SYS_ADMIN and Prefect secrets.
     """
     if not data or "jti" not in data:
         return data
 
     exp = data.get("exp")
     if exp is None:
-        log.info("Rejecting API token %s with no exp claim", data.get("jti"))
-        return {}
+        return _enforce_legacy_expiry(data)
     try:
         exp = int(exp)
     except (TypeError, ValueError):

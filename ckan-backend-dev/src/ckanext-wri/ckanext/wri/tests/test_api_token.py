@@ -2,6 +2,7 @@ import time
 
 import jwt
 import pytest
+from ckan.lib.api_token import encode as encode_api_token
 from ckan.lib.api_token import get_user_from_token
 from ckan.logic import NotAuthorized, ValidationError, get_action
 from ckan.model import ApiToken, User
@@ -20,6 +21,15 @@ def test_ttl_for_name_uses_session_service_and_default():
     assert api_token_logic.ttl_for_name("my-script") == (
         api_token_logic.DEFAULT_API_TTL_SECONDS
     )
+    assert api_token_logic.ttl_for_name("frontend-sysadmin") == (
+        api_token_logic.DEFAULT_PERSISTENT_TTL_SECONDS
+    )
+    assert api_token_logic.ttl_for_name("frontend-sysadmin-1730000000") == (
+        api_token_logic.DEFAULT_PERSISTENT_TTL_SECONDS
+    )
+    assert api_token_logic.ttl_for_name("local-dev-token") == (
+        api_token_logic.DEFAULT_PERSISTENT_TTL_SECONDS
+    )
 
 
 def test_stamp_expiry_adds_exp_from_iat():
@@ -33,8 +43,14 @@ def test_stamp_expiry_adds_exp_from_iat():
     assert stamped["jti"] == "abc"
 
 
-def test_enforce_expiry_rejects_missing_exp():
-    assert api_token_logic.enforce_expiry({"jti": "abc", "iat": int(time.time())}) == {}
+def test_enforce_expiry_accepts_recent_legacy_token_without_exp():
+    payload = {"jti": "abc", "iat": int(time.time())}
+    assert api_token_logic.enforce_expiry(payload) == payload
+
+
+def test_enforce_expiry_rejects_legacy_token_past_synthetic_ttl():
+    issued_at = int(time.time()) - api_token_logic.DEFAULT_PERSISTENT_TTL_SECONDS - 10
+    assert api_token_logic.enforce_expiry({"jti": "abc", "iat": issued_at}) == {}
 
 
 def test_enforce_expiry_rejects_expired_token():
@@ -61,24 +77,48 @@ def test_api_token_create_stamps_exp_and_authenticates():
     claims = jwt.decode(created["token"], options={"verify_signature": False})
     assert "exp" in claims
     assert claims["exp"] > claims["iat"]
+    assert claims["exp"] == claims["iat"] + api_token_logic.DEFAULT_API_TTL_SECONDS
     owner = get_user_from_token(created["token"], update_access_time=False)
     assert owner is not None
     assert owner.name == user["name"]
 
 
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
-def test_token_without_exp_is_rejected():
+def test_persistent_token_create_uses_long_ttl():
+    user = factories.User()
+    created = get_action("api_token_create")(
+        {"ignore_auth": True, "user": user["name"]},
+        {"user": user["name"], "name": "frontend-sysadmin"},
+    )
+    claims = jwt.decode(created["token"], options={"verify_signature": False})
+    assert claims["exp"] == (
+        claims["iat"] + api_token_logic.DEFAULT_PERSISTENT_TTL_SECONDS
+    )
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_recent_legacy_token_without_exp_still_authenticates():
     user = factories.User()
     token_obj = ApiToken(user_id=User.get(user["name"]).id, name="legacy")
     token_obj.save()
-    encoded = jwt.encode(
-        {"jti": token_obj.id, "iat": int(time.time())},
-        "wri-test-api-token-secret-32bytes",
-        algorithm="HS256",
+    encoded = encode_api_token({"jti": token_obj.id, "iat": int(time.time())})
+    owner = get_user_from_token(encoded, update_access_time=False)
+    assert owner is not None
+    assert owner.name == user["name"]
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_legacy_sysadmin_token_uses_persistent_ttl():
+    user = factories.User()
+    token_obj = ApiToken(
+        user_id=User.get(user["name"]).id, name="frontend-sysadmin"
     )
-    if isinstance(encoded, bytes):
-        encoded = encoded.decode("utf-8")
-    assert get_user_from_token(encoded, update_access_time=False) is None
+    token_obj.save()
+    issued_at = int(time.time()) - api_token_logic.DEFAULT_API_TTL_SECONDS - 10
+    encoded = encode_api_token({"jti": token_obj.id, "iat": issued_at})
+    owner = get_user_from_token(encoded, update_access_time=False)
+    assert owner is not None
+    assert owner.name == user["name"]
 
 
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
