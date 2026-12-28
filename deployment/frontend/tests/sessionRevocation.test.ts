@@ -90,6 +90,21 @@ describe('sessionRevocation', () => {
         ).toBe('redis://:p%40ss%3Aword@wri-prod-redis-master:6379/2');
     });
 
+    it('percent-encodes Redis passwords that contain a percent sign', () => {
+        expect(
+            redisConnectionUrl(
+                'redis://wri-prod-redis-master:6379/2',
+                'p%ss'
+            )
+        ).toBe('redis://:p%25ss@wri-prod-redis-master:6379/2');
+        expect(
+            redisConnectionUrl(
+                'redis://wri-prod-redis-master:6379/2',
+                'p%40ss'
+            )
+        ).toBe('redis://:p%2540ss@wri-prod-redis-master:6379/2');
+    });
+
     it('keeps a REDIS_URL that already includes a password', () => {
         expect(
             redisConnectionUrl(

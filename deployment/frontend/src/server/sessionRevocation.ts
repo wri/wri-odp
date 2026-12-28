@@ -52,7 +52,9 @@ export function redisConnectionUrl(
         if (parsed.password) {
             return url;
         }
-        parsed.password = password;
+        // URL.password leaves '%' unchanged, but node-redis decodeURIComponent's
+        // the credential. Encode first so passwords such as p%ss stay intact.
+        parsed.password = encodeURIComponent(password);
         return parsed.toString();
     } catch {
         return url;
