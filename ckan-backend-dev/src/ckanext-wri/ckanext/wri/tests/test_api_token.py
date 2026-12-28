@@ -3,7 +3,7 @@ import time
 import jwt
 import pytest
 from ckan.lib.api_token import get_user_from_token
-from ckan.logic import get_action
+from ckan.logic import NotAuthorized, ValidationError, get_action
 from ckan.model import ApiToken, User
 import ckan.tests.factories as factories
 
@@ -119,3 +119,41 @@ def test_datapusher_token_is_not_rotated_on_create():
     assert second_owner is not None
     assert first_owner.name == user["name"]
     assert second_owner.name == user["name"]
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_denied_token_create_does_not_revoke_another_users_session():
+    victim = factories.User()
+    attacker = factories.User()
+    victim_context = {"ignore_auth": True, "user": victim["name"]}
+    created = get_action("api_token_create")(
+        victim_context, {"user": victim["name"], "name": "frontend_token"}
+    )
+
+    with pytest.raises(NotAuthorized):
+        get_action("api_token_create")(
+            {"user": attacker["name"]},
+            {"user": victim["name"], "name": "frontend_token"},
+        )
+
+    owner = get_user_from_token(created["token"], update_access_time=False)
+    assert owner is not None
+    assert owner.name == victim["name"]
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_failed_token_create_preserves_existing_session():
+    user = factories.User()
+    context = {"ignore_auth": True, "user": user["name"]}
+    created = get_action("api_token_create")(
+        context, {"user": user["name"], "name": "frontend_token"}
+    )
+
+    with pytest.raises(ValidationError):
+        get_action("api_token_create")(
+            context, {"name": "frontend_token"}
+        )
+
+    owner = get_user_from_token(created["token"], update_access_time=False)
+    assert owner is not None
+    assert owner.name == user["name"]

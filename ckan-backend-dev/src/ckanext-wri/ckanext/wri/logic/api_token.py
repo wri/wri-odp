@@ -14,6 +14,7 @@ from typing import Any, Mapping, Optional
 
 import ckan.logic as logic
 import ckan.plugins.toolkit as toolkit
+from ckan.lib.api_token import decode as decode_api_token
 from ckan.plugins.toolkit import chained_action
 
 log = logging.getLogger(__name__)
@@ -111,8 +112,16 @@ def enforce_expiry(data: Mapping[str, Any]) -> Mapping[str, Any]:
     return data
 
 
-def revoke_tokens_named(context: dict[str, Any], user: str, name: str) -> None:
-    """Revoke every existing token with this name for ``user``."""
+def revoke_tokens_named(
+    context: dict[str, Any],
+    user: str,
+    name: str,
+    keep_jti: Optional[str] = None,
+) -> None:
+    """Revoke existing tokens with this name for ``user``.
+
+    ``keep_jti`` is left in place so a newly minted token stays valid.
+    """
     list_context = dict(context)
     list_context["ignore_auth"] = True
     try:
@@ -127,7 +136,7 @@ def revoke_tokens_named(context: dict[str, Any], user: str, name: str) -> None:
         if token.get("name") != name:
             continue
         jti = token.get("id")
-        if not jti:
+        if not jti or jti == keep_jti:
             continue
         try:
             toolkit.get_action("api_token_revoke")(list_context, {"jti": jti})
@@ -164,9 +173,40 @@ def user_session_validate(
 
 @chained_action
 def api_token_create(next_func, context, data_dict):
-    """Rotate session tokens so a new login invalidates the previous one."""
+    """Create the token first, then rotate earlier session tokens.
+
+    Core ``api_token_create`` authorizes and validates the request. Revoking
+    beforehand would let a denied caller delete another user's credentials.
+    Existing tokens stay in place if creation fails.
+    """
+    created = next_func(context, data_dict)
     name = data_dict.get("name")
     user = data_dict.get("user") or context.get("user")
-    if name in ROTATING_TOKEN_NAMES and user:
-        revoke_tokens_named(context, user, name)
-    return next_func(context, data_dict)
+    keep_jti = _created_token_jti(created)
+    if name in ROTATING_TOKEN_NAMES and user and keep_jti:
+        revoke_tokens_named(context, user, name, keep_jti=keep_jti)
+    return created
+
+
+def _created_token_jti(created: Optional[dict[str, Any]]) -> Optional[str]:
+    """Return the jti of a newly minted token.
+
+    CKAN 2.11 returns only the encoded ``token``. The jti is recovered from
+    that value so rotation can keep the new credential and revoke the rest.
+    """
+    if not created:
+        return None
+    jti = created.get("id")
+    if jti:
+        return jti
+    encoded = created.get("token")
+    if not encoded:
+        return None
+    try:
+        payload = decode_api_token(encoded)
+    except Exception:
+        log.exception("Could not decode newly created API token")
+        return None
+    if not payload:
+        return None
+    return payload.get("jti")
