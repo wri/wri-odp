@@ -81,9 +81,9 @@ async function syncSessionFromCkan(token: {
   if (await isSessionRevoked(token.sid)) {
     throw new Error('Session revoked');
   }
+  // Without a CKAN token there is nothing to validate or revoke.
   if (!token.apikey) {
-    token.sysadmin = false;
-    return;
+    throw new Error('Session has no CKAN token');
   }
 
   const status = await checkCkanSession(token.apikey, env.CKAN_URL);
@@ -289,7 +289,7 @@ export const authOptions: NextAuthOptions = {
             );
           }
 
-          if (user.result.id) {
+          if (user.result.id && user.result.frontend_token) {
             return {
               ...user.result,
               image: '',
