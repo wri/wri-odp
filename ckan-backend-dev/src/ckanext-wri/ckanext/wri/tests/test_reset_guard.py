@@ -18,6 +18,7 @@ def test_reset_paths_match_prefixed_and_unprefixed_urls():
         "/private-admin/api/1/action/password_reset"
     )
     assert reset_guard.is_reset_api_path("/private-admin/3/action/password_reset")
+    assert reset_guard.is_reset_api_path("/api/03/action/password_reset")
     assert not reset_guard.is_reset_api_path("/api/3/action/user_login")
 
 

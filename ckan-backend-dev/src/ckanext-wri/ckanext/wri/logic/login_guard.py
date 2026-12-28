@@ -11,6 +11,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import re
 import time
 from typing import Any, Optional
 
@@ -332,19 +333,18 @@ def record_success(account: str) -> None:
 
 
 # CKAN core serves /api/action and /api/3/action. The WRI API blueprint also
-# registers /api/1, /api/2, and /3 aliases for the same Action API.
-_LOGIN_API_SUFFIXES = (
-    "/api/action/user_login",
-    "/api/1/action/user_login",
-    "/api/2/action/user_login",
-    "/api/3/action/user_login",
-    "/3/action/user_login",
-)
+# registers /api/1, /api/2, and /3 aliases for the same Action API. Werkzeug's
+# int converter accepts leading zeros, so /api/03/action reaches it as well.
+_ACTION_API_PATH = re.compile(r"(?:/api|/api/\d+|/\d+)/action/([^/]+)$")
+
+
+def is_action_api_path(path: str, action: str) -> bool:
+    match = _ACTION_API_PATH.search(path.rstrip("/"))
+    return match is not None and match.group(1) == action
 
 
 def is_login_api_path(path: str) -> bool:
-    normalized = path.rstrip("/")
-    return any(normalized.endswith(suffix) for suffix in _LOGIN_API_SUFFIXES)
+    return is_action_api_path(path, "user_login")
 
 
 def is_login_web_path(path: str) -> bool:
