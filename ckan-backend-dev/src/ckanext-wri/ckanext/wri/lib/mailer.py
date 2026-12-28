@@ -1,4 +1,5 @@
 import codecs
+import inspect
 import logging
 import os
 import queue
@@ -118,16 +119,25 @@ def mail_timeout_seconds() -> int:
     )
 
 
-def _smtp_init_with_timeout(orig):
+def _timeout_is_keyword_only(init, default: bool) -> bool:
+    try:
+        param = inspect.signature(init).parameters.get("timeout")
+    except (TypeError, ValueError):
+        return default
+    if param is None:
+        return default
+    return param.kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def _smtp_init_with_timeout(orig, keyword_only_timeout: bool):
     def _init(self, *args, **kwargs):
         timeout = getattr(_mail_timeout, "seconds", None)
         if timeout is not None:
             if "timeout" in kwargs:
                 if kwargs["timeout"] is _SMTP_DEFAULT_TIMEOUT:
                     kwargs["timeout"] = timeout
-            elif self.__class__ is smtplib.SMTP_SSL:
-                if len(args) < 6:
-                    kwargs["timeout"] = timeout
+            elif keyword_only_timeout:
+                kwargs["timeout"] = timeout
             elif len(args) < 4:
                 kwargs["timeout"] = timeout
         return orig(self, *args, **kwargs)
@@ -139,8 +149,16 @@ def _smtp_init_with_timeout(orig):
 def _install_smtp_timeout() -> None:
     if getattr(smtplib.SMTP.__init__, "_wri_reset_timeout_patch", False):
         return
-    smtplib.SMTP.__init__ = _smtp_init_with_timeout(smtplib.SMTP.__init__)
-    smtplib.SMTP_SSL.__init__ = _smtp_init_with_timeout(smtplib.SMTP_SSL.__init__)
+    smtp_init = smtplib.SMTP.__init__
+    ssl_init = smtplib.SMTP_SSL.__init__
+    smtplib.SMTP.__init__ = _smtp_init_with_timeout(
+        smtp_init,
+        _timeout_is_keyword_only(smtp_init, default=False),
+    )
+    smtplib.SMTP_SSL.__init__ = _smtp_init_with_timeout(
+        ssl_init,
+        _timeout_is_keyword_only(ssl_init, default=True),
+    )
 
 
 def _delivery_worker(delivery_queue: queue.Queue) -> None:

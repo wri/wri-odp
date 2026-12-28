@@ -85,3 +85,16 @@ def test_reset_mail_smtp_uses_delivery_timeout():
         server.close()
 
     assert elapsed < 1.5
+
+
+def test_reset_mail_smtp_ssl_accepts_delivery_timeout():
+    mailer._install_smtp_timeout()
+    mailer._mail_timeout.seconds = 15
+    smtp = None
+    try:
+        smtp = smtplib.SMTP_SSL()
+        assert smtp.timeout == 15
+    finally:
+        mailer._mail_timeout.seconds = None
+        if smtp is not None:
+            smtp.close()
