@@ -209,12 +209,12 @@ def _advisory_lock_id(user_key: str) -> int:
     return int.from_bytes(digest[:8], "big", signed=True)
 
 
-def _session(context: Optional[dict[str, Any]] = None):
+def _engine(context: Optional[dict[str, Any]] = None):
     if context and context.get("model") is not None:
-        return context["model"].Session
+        return context["model"].Session.get_bind()
     from ckan import model
 
-    return model.Session
+    return model.Session.get_bind()
 
 
 @contextmanager
@@ -224,18 +224,29 @@ def user_token_lock(
     """Serialize session-token create and rotate for one user.
 
     Core ``api_token_create`` commits before returning, so a transaction
-    advisory lock would drop before rotation. A session-level Postgres lock
-    stays held across that commit and coordinates CKAN workers.
+    advisory lock would drop before rotation. Session-level Postgres locks
+    belong to a physical connection, not the ORM Session. Keep one checked-out
+    connection for both lock and unlock across the create/rotate operation.
     """
     lock_id = _advisory_lock_id(_canonical_user_key(user))
-    session = _session(context)
-    session.execute(text("SELECT pg_advisory_lock(:lock_id)"), {"lock_id": lock_id})
+    connection = _engine(context).connect()
     try:
+        connection.execute(
+            text("SELECT pg_advisory_lock(:lock_id)"), {"lock_id": lock_id}
+        )
         yield
     finally:
-        session.execute(
-            text("SELECT pg_advisory_unlock(:lock_id)"), {"lock_id": lock_id}
-        )
+        try:
+            connection.execute(
+                text("SELECT pg_advisory_unlock(:lock_id)"), {"lock_id": lock_id}
+            )
+        except Exception:
+            # Session-level locks survive pool return. Drop this connection so
+            # a failed unlock cannot leave later checkouts holding the lock.
+            connection.invalidate()
+            raise
+        finally:
+            connection.close()
 
 
 def revoke_tokens_named(

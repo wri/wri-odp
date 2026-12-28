@@ -6,7 +6,8 @@ import pytest
 from ckan.lib.api_token import encode as encode_api_token
 from ckan.lib.api_token import get_user_from_token
 from ckan.logic import NotAuthorized, ValidationError, get_action
-from ckan.model import ApiToken, User
+from ckan.model import ApiToken, Session, User
+from sqlalchemy import text
 import ckan.tests.factories as factories
 
 from ckanext.wri.logic import api_token as api_token_logic
@@ -174,6 +175,41 @@ def test_concurrent_frontend_token_create_keeps_one_valid_token():
         if get_user_from_token(token, update_access_time=False) is not None
     ]
     assert len(valid) == 1
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_frontend_token_create_releases_advisory_lock():
+    user = factories.User()
+    context = {"ignore_auth": True, "user": user["name"]}
+    get_action("api_token_create")(
+        context, {"user": user["name"], "name": "frontend_token"}
+    )
+
+    lock_id = api_token_logic._advisory_lock_id(
+        api_token_logic._canonical_user_key(user["name"])
+    )
+    unsigned = lock_id & 0xFFFFFFFFFFFFFFFF
+    connection = Session.get_bind().connect()
+    try:
+        held = connection.execute(
+            text(
+                """
+                SELECT count(*) FROM pg_locks
+                WHERE locktype = 'advisory'
+                  AND classid = :classid
+                  AND objid = :objid
+                  AND objsubid = 1
+                  AND granted
+                """
+            ),
+            {
+                "classid": (unsigned >> 32) & 0xFFFFFFFF,
+                "objid": unsigned & 0xFFFFFFFF,
+            },
+        ).scalar()
+        assert held == 0
+    finally:
+        connection.close()
 
 
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
