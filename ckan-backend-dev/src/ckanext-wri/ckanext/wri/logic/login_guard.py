@@ -358,6 +358,25 @@ def _request_form(request) -> Any:
     return getattr(request, "form", None) or {}
 
 
+def json_form_payload(form) -> dict[str, Any]:
+    """Decode CKAN's JSON-encoded form body.
+
+    CKAN 2.11 accepts a single form key whose value is ``1`` or empty and
+    treats that key as a JSON object. Rate limiting has to read the same
+    payload the login and password-reset actions receive.
+    """
+    if not form or len(form) != 1:
+        return {}
+    encoded, marker = next(iter(form.items()))
+    if marker not in ("1", ""):
+        return {}
+    try:
+        parsed = json.loads(encoded)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def account_from_request(request) -> str:
     form = _request_form(request)
     if is_login_api_path(request.path):
@@ -371,6 +390,8 @@ def account_from_request(request) -> str:
             except (ValueError, UnicodeDecodeError):
                 parsed = {}
             payload = parsed if isinstance(parsed, dict) else {}
+        if not payload:
+            payload = json_form_payload(form)
         return normalize_account(
             payload.get("id")
             or payload.get("login")

@@ -97,6 +97,8 @@ def email_from_request(request) -> str:
             payload = json.loads(request.data.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             payload = {}
+    if not payload:
+        payload = login_guard.json_form_payload(request.form)
     email = payload.get("email") if isinstance(payload, dict) else None
     if not email:
         email = request.form.get("email")

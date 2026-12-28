@@ -39,6 +39,18 @@ def test_ip_locks_after_max_requests_across_emails():
     assert reset_guard.retry_after("another@example.com", ip) > 0
 
 
+def test_email_from_request_reads_json_encoded_form_body():
+    class JsonFormReq:
+        is_json = False
+        data = b'{"email":"Probe@Example.COM"}=1'
+        form = {'{"email":"Probe@Example.COM"}': "1"}
+
+        def get_json(self, silent=True):
+            return None
+
+    assert reset_guard.email_from_request(JsonFormReq()) == "probe@example.com"
+
+
 def test_unknown_and_known_emails_share_the_same_limit():
     ip = "203.0.113.22"
     email = "missing@example.com"

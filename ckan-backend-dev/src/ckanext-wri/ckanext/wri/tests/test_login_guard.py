@@ -98,9 +98,29 @@ def test_account_from_request_reads_json_and_form_api_bodies():
         def get_json(self, silent=True):
             return None
 
+    class JsonFormReq:
+        path = "/api/3/action/user_login"
+        is_json = False
+        data = b'{"id":"Victim","password":"wrong"}=1'
+        form = {'{"id":"Victim","password":"wrong"}': "1"}
+
+        def get_json(self, silent=True):
+            return None
+
+    class EmptyJsonFormReq:
+        path = "/api/action/user_login"
+        is_json = False
+        data = b'{"login":"FormVictim","password":"wrong"}='
+        form = {'{"login":"FormVictim","password":"wrong"}': ""}
+
+        def get_json(self, silent=True):
+            return None
+
     assert login_guard.account_from_request(JsonReq()) == "admin"
     assert login_guard.account_from_request(FormReq()) == "probe-user"
     assert login_guard.account_from_request(RawFormReq()) == "formuser"
+    assert login_guard.account_from_request(JsonFormReq()) == "victim"
+    assert login_guard.account_from_request(EmptyJsonFormReq()) == "formvictim"
 
 
 def test_login_paths_match_prefixed_and_unprefixed_urls():
