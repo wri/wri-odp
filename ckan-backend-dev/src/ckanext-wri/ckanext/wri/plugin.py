@@ -638,7 +638,12 @@ class WriPlugin(plugins.SingletonPlugin):
                 or login_guard.is_login_web_path(request.path)
             ):
                 return None
-            account = login_guard.account_from_request(request)
+            # An SSO caller picks the submitted id, so only the IP limit applies.
+            account = (
+                ""
+                if login_guard.is_sso_login_request(request)
+                else login_guard.account_from_request(request)
+            )
             ip = login_guard.client_ip(request)
             retry_after = login_guard.lock_retry_after(account, ip)
             if retry_after:
@@ -664,10 +669,16 @@ class WriPlugin(plugins.SingletonPlugin):
                 return response
             if response.status_code == 429:
                 return response
-            account = login_guard.account_from_request(request)
+            sso = login_guard.is_sso_login_request(request)
+            account = "" if sso else login_guard.account_from_request(request)
             ip = login_guard.client_ip(request)
             if login_guard.login_succeeded(request, response):
-                login_guard.record_success(account)
+                # Clear only the account that actually authenticated.
+                login_guard.record_success(
+                    login_guard.authenticated_account(response)
+                    if sso
+                    else account
+                )
             elif login_guard.login_failed(request, response):
                 locked_for = login_guard.record_failure(account, ip)
                 if locked_for:

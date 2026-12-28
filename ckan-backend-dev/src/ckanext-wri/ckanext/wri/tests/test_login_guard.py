@@ -172,6 +172,63 @@ def test_non_string_identifiers_do_not_break_the_login_guard(monkeypatch):
         assert client.post("/api/3/action/user_login", json=body).status_code == 403
 
 
+def _sso_login_app(monkeypatch, result):
+    monkeypatch.setattr(login_guard, "_redis", lambda: None)
+    app = Flask(__name__)
+    app.add_url_rule(
+        "/api/3/action/user_login",
+        "login",
+        lambda: {"success": True, "result": result},
+        methods=["POST"],
+    )
+    WriPlugin.make_middleware(SimpleNamespace(), app, {})
+    return app.test_client()
+
+
+def test_sso_success_clears_only_the_authenticated_account(monkeypatch):
+    attacker, victim = "attacker-id", "victim-id"
+    monkeypatch.setattr(
+        login_guard, "canonical_account", lambda identifier: identifier
+    )
+    client = _sso_login_app(monkeypatch, {"id": attacker, "name": "attacker"})
+    ip = "203.0.113.15"
+    for _ in range(login_guard.DEFAULT_MAX_ACCOUNT_FAILURES - 1):
+        login_guard.record_failure(victim, ip)
+        login_guard.record_failure(attacker, ip)
+
+    response = client.post(
+        "/api/3/action/user_login",
+        json={"id": victim, "from_azure": True, "id_token": "token"},
+    )
+
+    assert response.status_code == 200
+    assert login_guard.lock_retry_after(attacker, "203.0.113.99") == 0
+    assert login_guard._memory_get(login_guard._fail_account_key(attacker)) == 0
+    assert (
+        login_guard._memory_get(login_guard._fail_account_key(victim))
+        == login_guard.DEFAULT_MAX_ACCOUNT_FAILURES - 1
+    )
+
+
+def test_sso_failures_do_not_count_against_the_submitted_account(monkeypatch):
+    victim = "victim-id"
+    monkeypatch.setattr(
+        login_guard, "canonical_account", lambda identifier: identifier
+    )
+    errors = {"errors": {"auth": ["incorrect"]}}
+    client = _sso_login_app(monkeypatch, errors)
+
+    for _ in range(login_guard.DEFAULT_MAX_ACCOUNT_FAILURES):
+        client.post(
+            "/api/3/action/user_login",
+            json={"id": victim, "from_okta": True, "id_token": "forged"},
+            environ_base={"REMOTE_ADDR": "203.0.113.16"},
+        )
+
+    assert login_guard._memory_get(login_guard._fail_account_key(victim)) == 0
+    assert login_guard.lock_retry_after(victim, "198.51.100.1") == 0
+
+
 def test_login_paths_match_prefixed_and_unprefixed_urls():
     assert login_guard.is_login_api_path("/api/3/action/user_login")
     assert login_guard.is_login_api_path("/api/action/user_login")

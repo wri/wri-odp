@@ -435,6 +435,42 @@ def account_from_request(request) -> str:
     return canonical_account(_submitted_account(request))
 
 
+def _api_payload(request) -> dict[str, Any]:
+    form = _request_form(request)
+    payload: Any = {}
+    if request.is_json:
+        payload = request.get_json(silent=True) or {}
+    elif request.data:
+        try:
+            payload = json.loads(request.data.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            payload = {}
+    if not payload:
+        payload = json_form_payload(form)
+    return payload if isinstance(payload, dict) else {}
+
+
+def is_sso_login_request(request) -> bool:
+    """SSO logins authenticate the identity in the token, not the submitted id."""
+    if not is_login_api_path(request.path):
+        return False
+    payload = _api_payload(request)
+    form = _request_form(request)
+    return any(
+        payload.get(flag) or form.get(flag) for flag in ("from_azure", "from_okta")
+    )
+
+
+def authenticated_account(response) -> str:
+    """Canonical key of the user a successful API login returned."""
+    payload = response.get_json(silent=True) or {}
+    result = payload.get("result") if isinstance(payload, dict) else None
+    if not isinstance(result, dict):
+        return ""
+    user_id = result.get("id")
+    return canonical_account(user_id) if isinstance(user_id, str) else ""
+
+
 def login_failed(request, response) -> bool:
     if is_login_api_path(request.path):
         if response.status_code == 429:
