@@ -1,10 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/env.mjs', () => ({
     env: { CKAN_URL: 'http://ckan.test', NEXTAUTH_SECRET: 'test-secret' },
 }));
 
 import { authOptions } from '@/server/auth';
+import {
+    loginRetryAfter,
+    recordLoginFailure,
+    resetLoginRateLimitForTests,
+} from '@/server/loginRateLimit';
 
 function ckanReplies(result: unknown) {
     const fetchMock = vi.fn(() =>
@@ -31,6 +36,10 @@ function authorize() {
 }
 
 describe('sessions without a CKAN token', () => {
+    beforeEach(() => {
+        resetLoginRateLimitForTests();
+    });
+
     afterEach(() => {
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
@@ -60,5 +69,27 @@ describe('sessions without a CKAN token', () => {
     it('accepts a password login that returns a CKAN token', async () => {
         ckanReplies({ id: 'user-1', name: 'alice', frontend_token: 'jwt' });
         await expect(authorize()).resolves.toMatchObject({ apikey: 'jwt' });
+    });
+
+    it('clears login failures only after credentials are verified', async () => {
+        const ip = '203.0.113.30';
+        for (let i = 0; i < 4; i += 1) {
+            recordLoginFailure(ip, 'alice');
+        }
+
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        ckanReplies({ errors: { auth: ['incorrect'] } });
+        await expect(authorize()).rejects.toBeTruthy();
+        recordLoginFailure(ip, 'alice');
+        expect(loginRetryAfter(ip, 'alice')).toBeGreaterThan(0);
+
+        resetLoginRateLimitForTests();
+        for (let i = 0; i < 4; i += 1) {
+            recordLoginFailure(ip, 'alice');
+        }
+        ckanReplies({ id: 'user-1', name: 'alice', frontend_token: 'jwt' });
+        await authorize();
+        recordLoginFailure(ip, 'alice');
+        expect(loginRetryAfter(ip, 'alice')).toBe(0);
     });
 });

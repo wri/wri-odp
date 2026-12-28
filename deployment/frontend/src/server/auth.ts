@@ -23,7 +23,11 @@ import {
   revokeCkanSessionToken,
   sysadminFromCkanSession,
 } from '@/server/ckanSession';
-import { clientIp } from '@/server/loginRateLimit';
+import {
+  clientIp,
+  normalizeAccount,
+  recordLoginSuccess,
+} from '@/server/loginRateLimit';
 import {
   ckanLoginHeaders,
   currentClientIp,
@@ -288,6 +292,8 @@ export const authOptions: NextAuthOptions = {
           }
 
           if (user.result.id && user.result.frontend_token) {
+            // NextAuth runs authorize only after verifying the CSRF token.
+            recordLoginSuccess(normalizeAccount(credentials.username));
             return {
               ...user.result,
               image: '',

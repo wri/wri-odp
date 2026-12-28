@@ -9,7 +9,6 @@ import {
     loginRetryAfter,
     normalizeAccount,
     recordLoginFailure,
-    recordLoginSuccess,
 } from '@/server/loginRateLimit';
 import { runWithClientIp } from '@/server/loginClientIp';
 import { nextAuthErrorUrl } from '@/server/nextAuthErrorUrl';
@@ -88,7 +87,7 @@ async function handleAuthRequest(
         if (lockedFor && !res.headersSent) {
             return lockoutResponse(res, lockedFor);
         }
-    } else if (res.statusCode > 0 && res.statusCode < 400) {
-        recordLoginSuccess(account);
     }
+    // Success is recorded in the credentials authorize callback. A missing or
+    // invalid CSRF token also gets a 2xx/3xx response without signing in.
 }
