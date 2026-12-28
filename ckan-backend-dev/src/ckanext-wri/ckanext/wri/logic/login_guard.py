@@ -172,26 +172,7 @@ def _memory_delete(*keys: str) -> None:
         _MEMORY.pop(key, None)
 
 
-def _get(key: str) -> int:
-    redis = _redis()
-    if redis is not None:
-        raw = redis.get(key)
-        if raw is None:
-            return 0
-        try:
-            return int(raw)
-        except (TypeError, ValueError):
-            return 0
-    return _memory_get(key)
-
-
-def _incr(key: str, ttl: int) -> int:
-    redis = _redis()
-    if redis is not None:
-        value = int(redis.incr(key))
-        if value == 1:
-            redis.expire(key, ttl)
-        return value
+def _memory_incr(key: str, ttl: int) -> int:
     current = _memory_get(key)
     value = current + 1
     remaining = _memory_ttl(key) if current else ttl
@@ -199,28 +180,90 @@ def _incr(key: str, ttl: int) -> int:
     return value
 
 
-def _set(key: str, value: int, ttl: int) -> None:
+def _redis_command(command, fallback):
+    """Run a Redis command, falling back to memory if the client fails.
+
+    ``_redis`` only covers the availability probe. A disconnect after that
+    probe must not escape into the login or password-reset request hook.
+    Writes also update memory so a later fallback still has the last known
+    count if Redis applied the write and then dropped the connection.
+    """
     redis = _redis()
-    if redis is not None:
+    if redis is None:
+        return fallback()
+    try:
+        return command(redis)
+    except Exception:
+        log.warning(
+            "Login guard Redis command failed; using in-process fallback",
+            exc_info=True,
+        )
+        return fallback()
+
+
+def _get(key: str) -> int:
+    def command(redis):
+        raw = redis.get(key)
+        if raw is None:
+            return 0
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return 0
+        remaining = _memory_ttl(key)
+        if value and remaining:
+            _memory_set(key, value, remaining)
+        return value
+
+    return _redis_command(command, lambda: _memory_get(key))
+
+
+def _incr(key: str, ttl: int) -> int:
+    def command(redis):
+        value = int(redis.incr(key))
+        remaining = ttl
+        if value == 1:
+            redis.expire(key, ttl)
+        else:
+            redis_ttl = int(redis.ttl(key))
+            if redis_ttl > 0:
+                remaining = redis_ttl
+        _memory_set(key, value, remaining)
+        return value
+
+    return _redis_command(command, lambda: _memory_incr(key, ttl))
+
+
+def _set(key: str, value: int, ttl: int) -> None:
+    def command(redis):
         redis.setex(key, ttl, value)
-        return
-    _memory_set(key, value, ttl)
+        _memory_set(key, value, ttl)
+
+    def fallback():
+        _memory_set(key, value, ttl)
+
+    _redis_command(command, fallback)
 
 
 def _ttl(key: str) -> int:
-    redis = _redis()
-    if redis is not None:
+    def command(redis):
         remaining = int(redis.ttl(key))
-        return remaining if remaining > 0 else 0
-    return _memory_ttl(key)
+        if remaining > 0:
+            value = _memory_get(key) or 1
+            _memory_set(key, value, remaining)
+            return remaining
+        _memory_delete(key)
+        return 0
+
+    return _redis_command(command, lambda: _memory_ttl(key))
 
 
 def _delete(*keys: str) -> None:
-    redis = _redis()
-    if redis is not None:
+    def command(redis):
         redis.delete(*keys)
-        return
-    _memory_delete(*keys)
+        _memory_delete(*keys)
+
+    _redis_command(command, lambda: _memory_delete(*keys))
 
 
 def _fail_account_key(account: str) -> str:

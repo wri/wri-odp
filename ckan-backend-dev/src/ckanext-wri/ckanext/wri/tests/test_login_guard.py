@@ -117,6 +117,78 @@ def test_login_paths_match_prefixed_and_unprefixed_urls():
     assert login_guard.is_login_web_path("/private-admin/en/user/login")
 
 
+class _FailingRedis:
+    def get(self, key):
+        raise ConnectionError("redis down")
+
+    def incr(self, key):
+        raise ConnectionError("redis down")
+
+    def expire(self, key, ttl):
+        raise ConnectionError("redis down")
+
+    def setex(self, key, ttl, value):
+        raise ConnectionError("redis down")
+
+    def ttl(self, key):
+        raise ConnectionError("redis down")
+
+    def delete(self, *keys):
+        raise ConnectionError("redis down")
+
+
+def test_redis_command_failure_uses_memory_fallback(monkeypatch):
+    monkeypatch.setattr(login_guard, "_redis", lambda: _FailingRedis())
+    account = "probe-user"
+    ip = "203.0.113.12"
+    for _ in range(login_guard.DEFAULT_MAX_ACCOUNT_FAILURES):
+        assert login_guard.lock_retry_after(account, ip) == 0
+        login_guard.record_failure(account, ip)
+    assert login_guard.lock_retry_after(account, ip) > 0
+    login_guard.record_success(account)
+    assert login_guard.lock_retry_after(account, ip) == 0
+
+
+def test_redis_write_is_mirrored_for_later_command_failure(monkeypatch):
+    store = {}
+
+    class _MemoryRedis:
+        def get(self, key):
+            item = store.get(key)
+            return None if item is None else item[0]
+
+        def incr(self, key):
+            value = int(store.get(key, (0, 0))[0]) + 1
+            ttl = store.get(key, (0, 60))[1]
+            store[key] = (value, ttl)
+            return value
+
+        def expire(self, key, ttl):
+            value = store.get(key, (0, ttl))[0]
+            store[key] = (value, ttl)
+
+        def setex(self, key, ttl, value):
+            store[key] = (value, ttl)
+
+        def ttl(self, key):
+            item = store.get(key)
+            return -2 if item is None else item[1]
+
+        def delete(self, *keys):
+            for key in keys:
+                store.pop(key, None)
+
+    monkeypatch.setattr(login_guard, "_redis", lambda: _MemoryRedis())
+    account = "probe-user"
+    ip = "203.0.113.13"
+    for _ in range(login_guard.DEFAULT_MAX_ACCOUNT_FAILURES):
+        login_guard.record_failure(account, ip)
+    assert login_guard.lock_retry_after(account, ip) > 0
+
+    monkeypatch.setattr(login_guard, "_redis", lambda: _FailingRedis())
+    assert login_guard.lock_retry_after(account, ip) > 0
+
+
 def test_client_ip_trusts_forwarded_header_only_from_private_proxy():
     class Req:
         def __init__(self, remote_addr, forwarded=None):
