@@ -10,6 +10,7 @@ import {
     recordLoginFailure,
     recordLoginSuccess,
 } from '@/server/loginRateLimit';
+import { runWithClientIp } from '@/server/loginClientIp';
 
 const nextAuth = NextAuth(authOptions);
 
@@ -25,6 +26,15 @@ function sleep(ms: number): Promise<void> {
 }
 
 export default async function handler(
+    req: NextApiRequest,
+    res: NextApiResponse
+) {
+    return runWithClientIp(clientIp(req), () =>
+        handleAuthRequest(req, res)
+    );
+}
+
+async function handleAuthRequest(
     req: NextApiRequest,
     res: NextApiResponse
 ) {

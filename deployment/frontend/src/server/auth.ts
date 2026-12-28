@@ -20,6 +20,11 @@ import {
   checkCkanSession,
   sysadminFromCkanSession,
 } from '@/server/ckanSession';
+import { clientIp } from '@/server/loginRateLimit';
+import {
+  ckanLoginHeaders,
+  currentClientIp,
+} from '@/server/loginClientIp';
 
 /**
  * Module augmentation for `next-auth` types. Allows us to add custom properties to the `session`
@@ -172,9 +177,7 @@ export const authOptions: NextAuthOptions = {
             `${process.env.CKAN_URL}/api/3/action/user_login`,
             {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-              },
+              headers: ckanLoginHeaders(currentClientIp()),
               body: JSON.stringify(reqBody),
             }
           );
@@ -255,16 +258,22 @@ export const authOptions: NextAuthOptions = {
         },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials, _req) {
+      async authorize(credentials, req) {
         try {
           if (!credentials) return null;
+          const ip =
+            currentClientIp() ||
+            clientIp({
+              headers: (req?.headers ?? {}) as Record<
+                string,
+                string | string[] | undefined
+              >,
+            });
           const userRes = await fetch(
             `${env.CKAN_URL}/api/3/action/user_login`,
             {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-              },
+              headers: ckanLoginHeaders(ip),
               body: JSON.stringify({
                 id: credentials.username,
                 password: credentials.password,
