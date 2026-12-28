@@ -24,6 +24,7 @@ from ckanext.wri.logic.action.datapusher import (
     datapusher_submit,
 )
 from ckanext.wri.logic.api_token import api_token_create, user_session_validate
+from ckanext.wri.logic.user_login import user_login
 from ckanext.wri.logic.action.create import (
     notification_create,
     pending_dataset_create,
@@ -267,7 +268,7 @@ class WriPlugin(plugins.SingletonPlugin):
     # IActions
 
     def get_actions(self):
-        return {
+        actions = {
             "trigger_migration": trigger_migration,
             "migrate_dataset": migrate_dataset,
             "migration_status": migration_status,
@@ -332,6 +333,11 @@ class WriPlugin(plugins.SingletonPlugin):
             "api_token_create": api_token_create,
             "user_session_validate": user_session_validate,
         }
+        # ckanext-auth owns user_login. Chain only when that plugin is loaded
+        # so test.ini, which omits auth, still starts.
+        if plugins.plugin_loaded("auth"):
+            actions["user_login"] = user_login
+        return actions
 
     # IPermissionLabels
 
