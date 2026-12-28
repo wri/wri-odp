@@ -55,6 +55,8 @@ export async function checkCkanSession(
     }
 }
 
+export const CKAN_LOGOUT_TIMEOUT_MS = 5000;
+
 export async function revokeCkanSessionToken(
     apiKey: string,
     ckanUrl: string
@@ -66,5 +68,6 @@ export async function revokeCkanSessionToken(
             'Content-Type': 'application/json',
         },
         body: JSON.stringify({}),
+        signal: AbortSignal.timeout(CKAN_LOGOUT_TIMEOUT_MS),
     });
 }

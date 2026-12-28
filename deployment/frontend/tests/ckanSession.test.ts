@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+    CKAN_LOGOUT_TIMEOUT_MS,
     checkCkanSession,
     revokeCkanSessionToken,
     sysadminFromCkanSession,
@@ -90,6 +91,7 @@ describe('checkCkanSession', () => {
 
 describe('revokeCkanSessionToken', () => {
     afterEach(() => {
+        vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
 
@@ -101,14 +103,49 @@ describe('revokeCkanSessionToken', () => {
 
         expect(fetchMock).toHaveBeenCalledWith(
             'http://ckan.example/api/3/action/user_logout',
-            {
+            expect.objectContaining({
                 method: 'POST',
                 headers: {
                     Authorization: 'session-token',
                     'Content-Type': 'application/json',
                 },
                 body: JSON.stringify({}),
-            }
+                signal: expect.any(AbortSignal),
+            })
         );
+    });
+
+    it('aborts a stalled CKAN logout request', async () => {
+        const controller = new AbortController();
+        const timeoutSpy = vi
+            .spyOn(AbortSignal, 'timeout')
+            .mockReturnValue(controller.signal);
+        vi.stubGlobal(
+            'fetch',
+            vi.fn((_url: string, init?: RequestInit) => {
+                return new Promise((_resolve, reject) => {
+                    const signal = init?.signal;
+                    if (!signal) {
+                        reject(new Error('missing abort signal'));
+                        return;
+                    }
+                    signal.addEventListener('abort', () => {
+                        reject(
+                            signal.reason instanceof Error
+                                ? signal.reason
+                                : new Error('aborted')
+                        );
+                    });
+                });
+            })
+        );
+
+        const pending = revokeCkanSessionToken(
+            'session-token',
+            'http://ckan.example'
+        );
+        controller.abort();
+        await expect(pending).rejects.toThrow();
+        expect(timeoutSpy).toHaveBeenCalledWith(CKAN_LOGOUT_TIMEOUT_MS);
     });
 });
