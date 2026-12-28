@@ -105,7 +105,14 @@ def test_account_from_request_reads_json_and_form_api_bodies():
 
 def test_login_paths_match_prefixed_and_unprefixed_urls():
     assert login_guard.is_login_api_path("/api/3/action/user_login")
+    assert login_guard.is_login_api_path("/api/action/user_login")
+    assert login_guard.is_login_api_path("/api/1/action/user_login")
+    assert login_guard.is_login_api_path("/api/2/action/user_login")
+    assert login_guard.is_login_api_path("/3/action/user_login")
     assert login_guard.is_login_api_path("/private-admin/api/action/user_login")
+    assert login_guard.is_login_api_path("/private-admin/api/1/action/user_login")
+    assert login_guard.is_login_api_path("/private-admin/3/action/user_login")
+    assert not login_guard.is_login_api_path("/api/3/action/user_show")
     assert login_guard.is_login_web_path("/user/login")
     assert login_guard.is_login_web_path("/private-admin/en/user/login")
 

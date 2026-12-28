@@ -288,11 +288,20 @@ def record_success(account: str) -> None:
     _delete(_fail_account_key(account), _lock_account_key(account))
 
 
+# CKAN core serves /api/action and /api/3/action. The WRI API blueprint also
+# registers /api/1, /api/2, and /3 aliases for the same Action API.
+_LOGIN_API_SUFFIXES = (
+    "/api/action/user_login",
+    "/api/1/action/user_login",
+    "/api/2/action/user_login",
+    "/api/3/action/user_login",
+    "/3/action/user_login",
+)
+
+
 def is_login_api_path(path: str) -> bool:
     normalized = path.rstrip("/")
-    return normalized.endswith("/api/3/action/user_login") or normalized.endswith(
-        "/api/action/user_login"
-    )
+    return any(normalized.endswith(suffix) for suffix in _LOGIN_API_SUFFIXES)
 
 
 def is_login_web_path(path: str) -> bool:
