@@ -317,13 +317,40 @@ def revoke_tokens_named(
 def mint_rotated_token(
     context: Optional[dict[str, Any]], user: str, name: str
 ) -> Optional[str]:
-    """Create a fresh token. Session names also revoke earlier tokens."""
-    ctx = dict(context or {})
-    ctx["ignore_auth"] = True
-    created = toolkit.get_action("api_token_create")(
-        ctx, {"user": user, "name": name}
-    )
-    return created.get("token") if created else None
+    """Create a job token without committing the caller's ORM session.
+
+    Core ``api_token_create`` always calls ``model.Session.commit()``.
+    Dataset create and update hooks mint datapusher credentials before that
+    parent save commits, so using it here would persist a partial dataset if
+    a later hook or default-view step failed.
+    """
+    from ckan import model
+    from ckan.lib import api_token as api_token_lib
+
+    user_obj = model.User.get(user)
+    if user_obj is None:
+        raise toolkit.ObjectNotFound("User not found")
+
+    session = model.meta.create_local_session()
+    try:
+        token_obj = model.ApiToken(user_id=user_obj.id, name=name)
+        session.add(token_obj)
+        session.commit()
+        data = {
+            "jti": token_obj.id,
+            "iat": api_token_lib.into_seconds(token_obj.created_at),
+        }
+        data = api_token_lib.postprocess(
+            data, token_obj.id, {"user": user, "name": name}
+        )
+        encoded = api_token_lib.encode(data)
+        result = api_token_lib.add_extra({"token": encoded})
+        return result.get("token")
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
 
 
 @logic.side_effect_free

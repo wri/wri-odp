@@ -6,6 +6,7 @@ import pytest
 from ckan.lib.api_token import encode as encode_api_token
 from ckan.lib.api_token import get_user_from_token
 from ckan.logic import NotAuthorized, ValidationError, get_action
+from ckan import model
 from ckan.model import ApiToken, Session, User
 from sqlalchemy import text
 import ckan.tests.factories as factories
@@ -252,6 +253,36 @@ def test_frontend_token_create_releases_advisory_lock():
         assert held == 0
     finally:
         connection.close()
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_mint_rotated_token_does_not_commit_parent_session():
+    owner = factories.Sysadmin()
+    package = model.Package(
+        name="uncommitted-datapusher-pkg", title="pending dataset"
+    )
+    Session.add(package)
+    Session.flush()
+    package_id = package.id
+
+    try:
+        token = api_token_logic.mint_rotated_token(
+            {"ignore_auth": True}, owner["name"], "datapusher"
+        )
+        assert token
+        authenticated = get_user_from_token(token, update_access_time=False)
+        assert authenticated is not None
+        assert authenticated.name == owner["name"]
+
+        Session.rollback()
+        Session.expire_all()
+        leftover = Session.query(model.Package).filter_by(id=package_id).first()
+        assert leftover is None
+    finally:
+        leftover = Session.query(model.Package).filter_by(id=package_id).first()
+        if leftover is not None:
+            Session.delete(leftover)
+            Session.commit()
 
 
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
