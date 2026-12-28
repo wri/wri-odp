@@ -1,3 +1,4 @@
+import threading
 import time
 
 import jwt
@@ -138,6 +139,41 @@ def test_frontend_token_is_rotated_on_create():
     owner = get_user_from_token(second["token"], update_access_time=False)
     assert owner is not None
     assert owner.name == user["name"]
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_concurrent_frontend_token_create_keeps_one_valid_token():
+    user = factories.User()
+    context = {"ignore_auth": True, "user": user["name"]}
+    tokens: list[str] = []
+    errors: list[BaseException] = []
+
+    def mint() -> None:
+        try:
+            created = get_action("api_token_create")(
+                dict(context), {"user": user["name"], "name": "frontend_token"}
+            )
+            tokens.append(created["token"])
+        except BaseException as exc:
+            errors.append(exc)
+
+    workers = [threading.Thread(target=mint) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=15)
+
+    assert errors == []
+    assert len(tokens) == 2
+    listed = get_action("api_token_list")(context, {"user_id": user["name"]})
+    frontend = [token for token in listed if token["name"] == "frontend_token"]
+    assert len(frontend) == 1
+    valid = [
+        token
+        for token in tokens
+        if get_user_from_token(token, update_access_time=False) is not None
+    ]
+    assert len(valid) == 1
 
 
 @pytest.mark.usefixtures("with_plugins", "test_request_context")

@@ -9,14 +9,17 @@ remain valid until a synthetic lifetime from ``iat`` elapses.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
-from typing import Any, Mapping, Optional
+from contextlib import contextmanager
+from typing import Any, Iterator, Mapping, Optional
 
 import ckan.logic as logic
 import ckan.plugins.toolkit as toolkit
 from ckan.lib.api_token import decode as decode_api_token
 from ckan.plugins.toolkit import chained_action
+from sqlalchemy import text
 
 log = logging.getLogger(__name__)
 
@@ -189,6 +192,52 @@ def enforce_expiry(data: Mapping[str, Any]) -> Mapping[str, Any]:
     return data
 
 
+def _canonical_user_key(user: str) -> str:
+    try:
+        from ckan.model import User
+
+        user_obj = User.get(user)
+        if user_obj is not None:
+            return user_obj.id
+    except Exception:
+        log.debug("Could not resolve API token lock user %s", user, exc_info=True)
+    return user
+
+
+def _advisory_lock_id(user_key: str) -> int:
+    digest = hashlib.sha256(f"wri:api_token:{user_key}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
+
+
+def _session(context: Optional[dict[str, Any]] = None):
+    if context and context.get("model") is not None:
+        return context["model"].Session
+    from ckan import model
+
+    return model.Session
+
+
+@contextmanager
+def user_token_lock(
+    user: str, context: Optional[dict[str, Any]] = None
+) -> Iterator[None]:
+    """Serialize session-token create and rotate for one user.
+
+    Core ``api_token_create`` commits before returning, so a transaction
+    advisory lock would drop before rotation. A session-level Postgres lock
+    stays held across that commit and coordinates CKAN workers.
+    """
+    lock_id = _advisory_lock_id(_canonical_user_key(user))
+    session = _session(context)
+    session.execute(text("SELECT pg_advisory_lock(:lock_id)"), {"lock_id": lock_id})
+    try:
+        yield
+    finally:
+        session.execute(
+            text("SELECT pg_advisory_unlock(:lock_id)"), {"lock_id": lock_id}
+        )
+
+
 def revoke_tokens_named(
     context: dict[str, Any],
     user: str,
@@ -254,15 +303,22 @@ def api_token_create(next_func, context, data_dict):
 
     Core ``api_token_create`` authorizes and validates the request. Revoking
     beforehand would let a denied caller delete another user's credentials.
-    Existing tokens stay in place if creation fails.
+    Existing tokens stay in place if creation fails. Concurrent session-token
+    creates for the same user are serialized so two logins cannot revoke each
+    other's newly minted credentials.
     """
-    created = next_func(context, data_dict)
     name = data_dict.get("name")
     user = data_dict.get("user") or context.get("user")
-    keep_jti = _created_token_jti(created)
-    if name in ROTATING_TOKEN_NAMES and user and keep_jti:
-        revoke_tokens_named(context, user, name, keep_jti=keep_jti)
-    return created
+    if name in ROTATING_TOKEN_NAMES and user:
+        toolkit.check_access("api_token_create", context, data_dict)
+        with user_token_lock(user, context):
+            created = next_func(context, data_dict)
+            keep_jti = _created_token_jti(created)
+            if keep_jti:
+                revoke_tokens_named(context, user, name, keep_jti=keep_jti)
+            return created
+
+    return next_func(context, data_dict)
 
 
 def _created_token_jti(created: Optional[dict[str, Any]]) -> Optional[str]:
