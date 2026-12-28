@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
     clearLocalSessionRevocationForTests,
+    hasRevocableSessionId,
     isSessionRevoked,
     resetSessionRevocationForTests,
     revokeSession,
@@ -38,6 +39,9 @@ describe('sessionRevocation', () => {
     it('ignores missing session ids', async () => {
         await revokeSession(undefined);
         expect(await isSessionRevoked(undefined)).toBe(false);
+        expect(hasRevocableSessionId(undefined)).toBe(false);
+        expect(hasRevocableSessionId('')).toBe(false);
+        expect(hasRevocableSessionId('session-1')).toBe(true);
     });
 
     it('keeps a revocation after the local process map is cleared', async () => {

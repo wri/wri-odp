@@ -95,10 +95,16 @@ export async function revokeSession(
     }
 }
 
+export function hasRevocableSessionId(
+    sid: unknown
+): sid is string {
+    return typeof sid === 'string' && sid.length > 0;
+}
+
 export async function isSessionRevoked(
     sid: string | undefined
 ): Promise<boolean> {
-    if (!sid) {
+    if (!hasRevocableSessionId(sid)) {
         return false;
     }
     pruneExpired();

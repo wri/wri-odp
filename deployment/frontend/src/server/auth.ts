@@ -13,6 +13,7 @@ import type { CkanResponse } from '@/schema/ckan.schema';
 import AzureAdProvider from 'next-auth/providers/azure-ad';
 import { randomUUID } from 'crypto';
 import {
+  hasRevocableSessionId,
   isSessionRevoked,
   revokeSession,
 } from '@/server/sessionRevocation';
@@ -71,6 +72,11 @@ async function syncSessionFromCkan(token: {
   apikey?: string;
   sysadmin?: boolean;
 }): Promise<void> {
+  // Pre-deployment cookies have no sid, so logout cannot record them and a
+  // captured cookie would stay replayable if CKAN logout fails.
+  if (!hasRevocableSessionId(token.sid)) {
+    throw new Error('Session revoked');
+  }
   if (await isSessionRevoked(token.sid)) {
     throw new Error('Session revoked');
   }
