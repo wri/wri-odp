@@ -1,6 +1,9 @@
 import codecs
 import logging
 import os
+import queue
+import smtplib
+import socket
 import threading
 from types import SimpleNamespace
 
@@ -10,6 +13,16 @@ from ckan.lib.base import render
 from ckan.lib.mailer import MailerException, create_reset_key, mail_user
 
 log = logging.getLogger(__name__)
+
+DEFAULT_MAIL_WORKERS = 4
+DEFAULT_MAIL_QUEUE = 32
+DEFAULT_MAIL_TIMEOUT_SECONDS = 15
+_SMTP_DEFAULT_TIMEOUT = socket._GLOBAL_DEFAULT_TIMEOUT
+_STOP = object()
+_mail_timeout = threading.local()
+_pool_lock = threading.Lock()
+_delivery_queue: queue.Queue | None = None
+_delivery_workers: list[threading.Thread] = []
 
 
 def get_reset_link(user: model.User) -> str:
@@ -77,6 +90,116 @@ def dummy_reset_email_work() -> None:
         log.debug("Dummy password reset render failed", exc_info=True)
 
 
+def _config_int(key: str, default: int) -> int:
+    raw = config.get(key, default)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def mail_worker_count() -> int:
+    return _config_int(
+        "ckanext.wri.password_reset.mail_workers", DEFAULT_MAIL_WORKERS
+    )
+
+
+def mail_queue_size() -> int:
+    return _config_int(
+        "ckanext.wri.password_reset.mail_queue", DEFAULT_MAIL_QUEUE
+    )
+
+
+def mail_timeout_seconds() -> int:
+    return _config_int(
+        "ckanext.wri.password_reset.mail_timeout",
+        DEFAULT_MAIL_TIMEOUT_SECONDS,
+    )
+
+
+def _smtp_init_with_timeout(orig):
+    def _init(self, *args, **kwargs):
+        timeout = getattr(_mail_timeout, "seconds", None)
+        if timeout is not None:
+            if "timeout" in kwargs:
+                if kwargs["timeout"] is _SMTP_DEFAULT_TIMEOUT:
+                    kwargs["timeout"] = timeout
+            elif self.__class__ is smtplib.SMTP_SSL:
+                if len(args) < 6:
+                    kwargs["timeout"] = timeout
+            elif len(args) < 4:
+                kwargs["timeout"] = timeout
+        return orig(self, *args, **kwargs)
+
+    _init._wri_reset_timeout_patch = True
+    return _init
+
+
+def _install_smtp_timeout() -> None:
+    if getattr(smtplib.SMTP.__init__, "_wri_reset_timeout_patch", False):
+        return
+    smtplib.SMTP.__init__ = _smtp_init_with_timeout(smtplib.SMTP.__init__)
+    smtplib.SMTP_SSL.__init__ = _smtp_init_with_timeout(smtplib.SMTP_SSL.__init__)
+
+
+def _delivery_worker(delivery_queue: queue.Queue) -> None:
+    while True:
+        job = delivery_queue.get()
+        try:
+            if job is _STOP:
+                return
+            job()
+        except Exception:
+            log.exception("Failed to send password reset email")
+        finally:
+            delivery_queue.task_done()
+
+
+def _ensure_delivery_pool() -> queue.Queue:
+    global _delivery_queue
+    with _pool_lock:
+        if _delivery_queue is not None:
+            return _delivery_queue
+        _install_smtp_timeout()
+        _delivery_queue = queue.Queue(maxsize=mail_queue_size())
+        for _ in range(mail_worker_count()):
+            worker = threading.Thread(
+                target=_delivery_worker,
+                args=(_delivery_queue,),
+                name="wri-password-reset-mail",
+                daemon=True,
+            )
+            worker.start()
+            _delivery_workers.append(worker)
+        return _delivery_queue
+
+
+def reset_reset_mail_delivery_for_tests() -> None:
+    """Stop delivery workers so tests can rebuild the pool."""
+    global _delivery_queue
+    with _pool_lock:
+        delivery_queue = _delivery_queue
+        workers = list(_delivery_workers)
+        _delivery_queue = None
+        _delivery_workers.clear()
+    if delivery_queue is None:
+        return
+    for _ in workers:
+        while True:
+            try:
+                delivery_queue.put(_STOP, timeout=0.1)
+                break
+            except queue.Full:
+                try:
+                    delivery_queue.get_nowait()
+                    delivery_queue.task_done()
+                except queue.Empty:
+                    pass
+    for worker in workers:
+        worker.join(timeout=1)
+
+
 def send_reset_email_async(user: model.User) -> None:
     """Send the reset email off the request path so SMTP time is not observable."""
     subject, body = _reset_email_content(user)
@@ -95,7 +218,10 @@ def send_reset_email_async(user: model.User) -> None:
     except Exception:
         log.debug("No Flask app for password reset mail thread", exc_info=True)
 
-    def _worker():
+    timeout = mail_timeout_seconds()
+
+    def _deliver():
+        _mail_timeout.seconds = timeout
         try:
             if app is not None:
                 with app.app_context():
@@ -104,7 +230,12 @@ def send_reset_email_async(user: model.User) -> None:
                 mail_user(snapshot, subject, body, body)
         except Exception:
             log.exception("Failed to send password reset email")
+        finally:
+            _mail_timeout.seconds = None
 
-    threading.Thread(
-        target=_worker, name="wri-password-reset-mail", daemon=True
-    ).start()
+    delivery_queue = _ensure_delivery_pool()
+    try:
+        delivery_queue.put_nowait(_deliver)
+    except queue.Full:
+        # Keep the public reset response generic even when delivery is saturated.
+        log.warning("Password reset delivery queue is full")
