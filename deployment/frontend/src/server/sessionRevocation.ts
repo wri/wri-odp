@@ -34,11 +34,33 @@ function ttlSeconds(expiresAt: number): number {
     return Math.max(1, expiresAt - nowSeconds());
 }
 
+export function redisConnectionUrl(
+    url: string | undefined = process.env.REDIS_URL,
+    password: string | undefined = process.env.REDIS_PASSWORD
+): string | undefined {
+    if (!url) {
+        return undefined;
+    }
+    if (!password) {
+        return url;
+    }
+    try {
+        const parsed = new URL(url);
+        if (parsed.password) {
+            return url;
+        }
+        parsed.password = password;
+        return parsed.toString();
+    } catch {
+        return url;
+    }
+}
+
 async function getRedisClient(): Promise<RedisClient | null> {
     if (redisClientForTests !== undefined) {
         return redisClientForTests;
     }
-    const url = process.env.REDIS_URL;
+    const url = redisConnectionUrl();
     if (!url) {
         return null;
     }

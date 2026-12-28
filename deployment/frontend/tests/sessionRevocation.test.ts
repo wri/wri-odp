@@ -3,6 +3,7 @@ import {
     clearLocalSessionRevocationForTests,
     hasRevocableSessionId,
     isSessionRevoked,
+    redisConnectionUrl,
     resetSessionRevocationForTests,
     revokeSession,
     setSessionRevocationRedisForTests,
@@ -50,5 +51,29 @@ describe('sessionRevocation', () => {
         await revokeSession(sid, Math.floor(Date.now() / 1000) + 60);
         clearLocalSessionRevocationForTests();
         expect(await isSessionRevoked(sid)).toBe(true);
+    });
+
+    it('adds the Redis password to a password-free URL', () => {
+        expect(
+            redisConnectionUrl('redis://wri-prod-redis-master:6379/2', 's3cret')
+        ).toBe('redis://:s3cret@wri-prod-redis-master:6379/2');
+    });
+
+    it('encodes reserved characters in the Redis password', () => {
+        expect(
+            redisConnectionUrl(
+                'redis://wri-prod-redis-master:6379/2',
+                'p@ss:word'
+            )
+        ).toBe('redis://:p%40ss%3Aword@wri-prod-redis-master:6379/2');
+    });
+
+    it('keeps a REDIS_URL that already includes a password', () => {
+        expect(
+            redisConnectionUrl(
+                'redis://:already@wri-prod-redis-master:6379/2',
+                'other'
+            )
+        ).toBe('redis://:already@wri-prod-redis-master:6379/2');
     });
 });
