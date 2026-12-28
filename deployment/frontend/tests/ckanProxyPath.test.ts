@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     buildCkanProxyUrl,
+    isAllowedCkanProxyAction,
     resolveCkanProxyPath,
 } from '../src/server/ckan/proxyPath';
 
@@ -32,6 +33,35 @@ describe('resolveCkanProxyPath', () => {
         expect(
             resolveCkanProxyPath(['api', '3', 'action', 'package_show', 'extra'])
         ).toBeNull();
+    });
+});
+
+describe('isAllowedCkanProxyAction', () => {
+    it('allows the read actions used by browser callers', () => {
+        expect(isAllowedCkanProxyAction('/api/3/action/datastore_info')).toBe(
+            true
+        );
+        expect(
+            isAllowedCkanProxyAction('/api/action/datastore_search_sql')
+        ).toBe(true);
+        expect(
+            isAllowedCkanProxyAction('/api/3/action/pending_dataset_show')
+        ).toBe(true);
+        expect(isAllowedCkanProxyAction('/api/3/action/resource_show')).toBe(
+            true
+        );
+    });
+
+    it('rejects token minting and other unneeded actions', () => {
+        expect(isAllowedCkanProxyAction('/api/3/action/api_token_create')).toBe(
+            false
+        );
+        expect(isAllowedCkanProxyAction('/api/3/action/package_show')).toBe(
+            false
+        );
+        expect(isAllowedCkanProxyAction('/api/3/action/user_update')).toBe(
+            false
+        );
     });
 });
 

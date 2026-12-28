@@ -1,6 +1,21 @@
 const ACTION_PATH = /^\/api\/(?:3\/)?action\/[a-z][a-z0-9_]*$/;
 const SLASH = 47;
 
+export const ALLOWED_CKAN_PROXY_ACTIONS = new Set([
+    'datastore_info',
+    'datastore_search_sql',
+    'pending_dataset_show',
+    'resource_show',
+]);
+
+export function ckanProxyAction(resolvedPath: string): string {
+    return resolvedPath.slice(resolvedPath.lastIndexOf('/') + 1);
+}
+
+export function isAllowedCkanProxyAction(resolvedPath: string): boolean {
+    return ALLOWED_CKAN_PROXY_ACTIONS.has(ckanProxyAction(resolvedPath));
+}
+
 function trimSlashes(value: string): string {
     let start = 0;
     let end = value.length;

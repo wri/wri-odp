@@ -3,6 +3,7 @@ import { env } from '@/env.mjs';
 import { getServerAuthSession } from '@/server/auth';
 import {
     buildCkanProxyUrl,
+    isAllowedCkanProxyAction,
     resolveCkanProxyPath,
 } from '@/server/ckan/proxyPath';
 
@@ -19,6 +20,9 @@ export default async function handler(
     const url = path ? buildCkanProxyUrl(path, env.CKAN_URL) : null;
     if (!path || !url) {
         return res.status(400).json({ error: 'Invalid CKAN path' });
+    }
+    if (!isAllowedCkanProxyAction(path)) {
+        return res.status(403).json({ error: 'CKAN action not allowed' });
     }
 
     const session = await getServerAuthSession({ req, res });
