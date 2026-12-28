@@ -55,6 +55,21 @@ def test_enforce_expiry_rejects_legacy_token_past_synthetic_ttl():
     assert api_token_logic.enforce_expiry({"jti": "abc", "iat": issued_at}) == {}
 
 
+def test_legacy_ttl_keeps_session_and_service_lifetimes():
+    assert api_token_logic.legacy_ttl_for_name("frontend_token") == (
+        api_token_logic.DEFAULT_SESSION_TTL_SECONDS
+    )
+    assert api_token_logic.legacy_ttl_for_name("datapusher") == (
+        api_token_logic.DEFAULT_SERVICE_TTL_SECONDS
+    )
+    assert api_token_logic.legacy_ttl_for_name("old-admin-credential") == (
+        api_token_logic.DEFAULT_PERSISTENT_TTL_SECONDS
+    )
+    assert api_token_logic.legacy_ttl_for_name(None) == (
+        api_token_logic.DEFAULT_PERSISTENT_TTL_SECONDS
+    )
+
+
 def test_enforce_expiry_rejects_expired_token():
     assert (
         api_token_logic.enforce_expiry(
@@ -114,6 +129,20 @@ def test_legacy_sysadmin_token_uses_persistent_ttl():
     user = factories.User()
     token_obj = ApiToken(
         user_id=User.get(user["name"]).id, name="frontend-sysadmin"
+    )
+    token_obj.save()
+    issued_at = int(time.time()) - api_token_logic.DEFAULT_API_TTL_SECONDS - 10
+    encoded = encode_api_token({"jti": token_obj.id, "iat": issued_at})
+    owner = get_user_from_token(encoded, update_access_time=False)
+    assert owner is not None
+    assert owner.name == user["name"]
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_legacy_unrecognized_token_uses_persistent_ttl():
+    user = factories.User()
+    token_obj = ApiToken(
+        user_id=User.get(user["name"]).id, name="old-admin-credential"
     )
     token_obj.save()
     issued_at = int(time.time()) - api_token_logic.DEFAULT_API_TTL_SECONDS - 10

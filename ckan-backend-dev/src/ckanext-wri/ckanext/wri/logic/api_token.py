@@ -103,6 +103,19 @@ def ttl_for_name(name: Optional[str]) -> int:
     return api_ttl_seconds()
 
 
+def legacy_ttl_for_name(name: Optional[str]) -> int:
+    """Lifetime for a pre-expiry token, based on its stored name.
+
+    Session and service tokens keep their short lifetimes. Every other
+    legacy name, including unrecognized admin or Prefect secrets, uses the
+    persistent TTL so deployment does not cut those credentials over at the
+    seven-day API default.
+    """
+    if name in SESSION_TOKEN_NAMES or name in SERVICE_TOKEN_NAMES:
+        return ttl_for_name(name)
+    return persistent_ttl_seconds()
+
+
 def _token_name(jti: Optional[str]) -> Optional[str]:
     if not jti:
         return None
@@ -139,7 +152,7 @@ def _enforce_legacy_expiry(data: Mapping[str, Any]) -> Mapping[str, Any]:
         log.info("Rejecting API token %s with no exp or iat", jti)
         return {}
     name = _token_name(str(jti) if jti else None)
-    ttl = ttl_for_name(name) if name else persistent_ttl_seconds()
+    ttl = legacy_ttl_for_name(name)
     if issued_at + ttl <= int(time.time()):
         log.info("Rejecting legacy API token %s past synthetic expiry", jti)
         return {}
