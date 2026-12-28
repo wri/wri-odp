@@ -7,9 +7,17 @@ def setup_function():
 
 def test_reset_paths_match_prefixed_and_unprefixed_urls():
     assert reset_guard.is_reset_api_path("/api/3/action/password_reset")
+    assert reset_guard.is_reset_api_path("/api/action/password_reset")
+    assert reset_guard.is_reset_api_path("/api/1/action/password_reset")
+    assert reset_guard.is_reset_api_path("/api/2/action/password_reset")
+    assert reset_guard.is_reset_api_path("/3/action/password_reset")
     assert reset_guard.is_reset_api_path(
         "/private-admin/en/api/action/password_reset"
     )
+    assert reset_guard.is_reset_api_path(
+        "/private-admin/api/1/action/password_reset"
+    )
+    assert reset_guard.is_reset_api_path("/private-admin/3/action/password_reset")
     assert not reset_guard.is_reset_api_path("/api/3/action/user_login")
 
 

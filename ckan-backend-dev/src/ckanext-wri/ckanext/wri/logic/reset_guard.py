@@ -72,11 +72,20 @@ def _lock_ip_key(ip: str) -> str:
     return f"wri:reset:lock:ip:{ip}"
 
 
+# CKAN core serves /api/action and /api/3/action. The WRI API blueprint also
+# registers /api/1, /api/2, and /3 aliases for the same Action API.
+_RESET_API_SUFFIXES = (
+    "/api/action/password_reset",
+    "/api/1/action/password_reset",
+    "/api/2/action/password_reset",
+    "/api/3/action/password_reset",
+    "/3/action/password_reset",
+)
+
+
 def is_reset_api_path(path: str) -> bool:
     normalized = path.rstrip("/")
-    return normalized.endswith(
-        "/api/3/action/password_reset"
-    ) or normalized.endswith("/api/action/password_reset")
+    return any(normalized.endswith(suffix) for suffix in _RESET_API_SUFFIXES)
 
 
 def email_from_request(request) -> str:
