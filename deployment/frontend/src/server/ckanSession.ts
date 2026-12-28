@@ -54,3 +54,17 @@ export async function checkCkanSession(
         return { state: 'unreachable' };
     }
 }
+
+export async function revokeCkanSessionToken(
+    apiKey: string,
+    ckanUrl: string
+): Promise<void> {
+    await fetch(`${ckanUrl}/api/3/action/user_logout`, {
+        method: 'POST',
+        headers: {
+            Authorization: apiKey,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+    });
+}

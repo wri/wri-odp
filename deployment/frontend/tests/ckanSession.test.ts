@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     checkCkanSession,
+    revokeCkanSessionToken,
     sysadminFromCkanSession,
 } from '../src/server/ckanSession';
 
@@ -84,5 +85,30 @@ describe('checkCkanSession', () => {
             name: 'admin',
             sysadmin: true,
         });
+    });
+});
+
+describe('revokeCkanSessionToken', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('revokes only the signing-out credential', async () => {
+        const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+        vi.stubGlobal('fetch', fetchMock);
+
+        await revokeCkanSessionToken('session-token', 'http://ckan.example');
+
+        expect(fetchMock).toHaveBeenCalledWith(
+            'http://ckan.example/api/3/action/user_logout',
+            {
+                method: 'POST',
+                headers: {
+                    Authorization: 'session-token',
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({}),
+            }
+        );
     });
 });

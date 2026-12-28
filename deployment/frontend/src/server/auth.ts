@@ -19,6 +19,7 @@ import {
 } from '@/server/sessionRevocation';
 import {
   checkCkanSession,
+  revokeCkanSessionToken,
   sysadminFromCkanSession,
 } from '@/server/ckanSession';
 import { clientIp } from '@/server/loginRateLimit';
@@ -95,24 +96,13 @@ async function syncSessionFromCkan(token: {
 }
 
 async function revokeCkanSession(
-  apiKey: string | undefined,
-  userId: string | undefined
+  apiKey: string | undefined
 ): Promise<void> {
-  if (!userId) {
+  if (!apiKey) {
     return;
   }
   try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (apiKey) {
-      headers.Authorization = apiKey;
-    }
-    await fetch(`${env.CKAN_URL}/api/3/action/user_logout`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ id: userId }),
-    });
+    await revokeCkanSessionToken(apiKey, env.CKAN_URL);
   } catch (error) {
     console.error('Failed to revoke CKAN session token', error);
   }
@@ -148,8 +138,7 @@ export const authOptions: NextAuthOptions = {
         typeof token?.exp === 'number' ? token.exp : undefined
       );
       await revokeCkanSession(
-        typeof token?.apikey === 'string' ? token.apikey : undefined,
-        typeof token?.sub === 'string' ? token.sub : undefined
+        typeof token?.apikey === 'string' ? token.apikey : undefined
       );
     },
   },
