@@ -70,6 +70,39 @@ def test_login_api_failure_detects_ckan_error_payload():
     assert login_guard.login_succeeded(Req(), Resp()) is False
 
 
+def test_account_from_request_reads_json_and_form_api_bodies():
+    class JsonReq:
+        path = "/api/3/action/user_login"
+        is_json = True
+        data = b""
+        form = {}
+
+        def get_json(self, silent=True):
+            return {"id": "  Admin ", "password": "secret"}
+
+    class FormReq:
+        path = "/api/3/action/user_login"
+        is_json = False
+        data = b""
+        form = {"id": "Probe-User", "password": "secret"}
+
+        def get_json(self, silent=True):
+            return None
+
+    class RawFormReq:
+        path = "/api/action/user_login"
+        is_json = False
+        data = b"login=FormUser&password=secret"
+        form = {"login": "FormUser", "password": "secret"}
+
+        def get_json(self, silent=True):
+            return None
+
+    assert login_guard.account_from_request(JsonReq()) == "admin"
+    assert login_guard.account_from_request(FormReq()) == "probe-user"
+    assert login_guard.account_from_request(RawFormReq()) == "formuser"
+
+
 def test_login_paths_match_prefixed_and_unprefixed_urls():
     assert login_guard.is_login_api_path("/api/3/action/user_login")
     assert login_guard.is_login_api_path("/private-admin/api/action/user_login")

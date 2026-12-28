@@ -302,22 +302,32 @@ def is_login_web_path(path: str) -> bool:
     )
 
 
+def _request_form(request) -> Any:
+    return getattr(request, "form", None) or {}
+
+
 def account_from_request(request) -> str:
+    form = _request_form(request)
     if is_login_api_path(request.path):
         payload: dict[str, Any] = {}
         if request.is_json:
-            payload = request.get_json(silent=True) or {}
+            parsed = request.get_json(silent=True) or {}
+            payload = parsed if isinstance(parsed, dict) else {}
         elif request.data:
             try:
-                payload = json.loads(request.data.decode("utf-8"))
+                parsed = json.loads(request.data.decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
-                payload = {}
+                parsed = {}
+            payload = parsed if isinstance(parsed, dict) else {}
         return normalize_account(
-            payload.get("id") or payload.get("login") or payload.get("email")
+            payload.get("id")
+            or payload.get("login")
+            or payload.get("email")
+            or form.get("id")
+            or form.get("login")
+            or form.get("email")
         )
-    return normalize_account(
-        request.form.get("login") or request.form.get("id")
-    )
+    return normalize_account(form.get("login") or form.get("id"))
 
 
 def login_failed(request, response) -> bool:
