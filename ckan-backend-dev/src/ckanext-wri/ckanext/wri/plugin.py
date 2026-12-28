@@ -25,6 +25,7 @@ from ckanext.wri.logic.action.datapusher import (
 )
 from ckanext.wri.logic.api_token import api_token_create, user_session_validate
 from ckanext.wri.logic.user_login import user_login
+from ckanext.wri.logic.user_logout import user_logout
 from ckanext.wri.logic.action.create import (
     notification_create,
     pending_dataset_create,
@@ -226,6 +227,7 @@ class WriPlugin(plugins.SingletonPlugin):
             "package_create": auth.package_create,
             "download_event_create": auth.download_event_create,
             "user_session_validate": auth.user_session_validate,
+            "user_logout": auth.user_logout,
             "dataset_release_notes": auth.dataset_release_notes,
             "prefect_download_from_store": auth.prefect_download_from_store,
             "prefect_download_zipped": auth.prefect_download_zipped,
@@ -337,6 +339,7 @@ class WriPlugin(plugins.SingletonPlugin):
         # so test.ini, which omits auth, still starts.
         if plugins.plugin_loaded("auth"):
             actions["user_login"] = user_login
+            actions["user_logout"] = user_logout
         return actions
 
     # IPermissionLabels

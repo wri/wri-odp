@@ -360,3 +360,9 @@ def user_session_validate(context: Context, data_dict: DataDict) -> AuthResult:
     if context.get("user"):
         return {"success": True}
     return {"success": False, "msg": tk._("Have to be logged in")}
+
+
+def user_logout(context: Context, data_dict: DataDict) -> AuthResult:
+    if context.get("user"):
+        return {"success": True}
+    return {"success": False, "msg": tk._("Have to be logged in")}

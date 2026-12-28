@@ -1,9 +1,18 @@
 import pytest
+from ckan.lib.api_token import get_user_from_token
 from ckan.logic import NotAuthorized, get_action
+import ckan.plugins as plugins
 import ckan.tests.factories as factories
 
 from ckanext.wri.logic.api_token import revoke_tokens_named
-from ckan.lib.api_token import get_user_from_token
+
+
+def _mint_frontend_token(user):
+    created = get_action("api_token_create")(
+        {"ignore_auth": True, "user": user["name"]},
+        {"user": user["name"], "name": "frontend_token"},
+    )
+    return created["token"]
 
 
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
@@ -53,3 +62,104 @@ def test_user_session_validate_reports_current_sysadmin_flag():
 
     demoted = get_action("user_session_validate")(context, {})
     assert demoted["sysadmin"] is False
+
+
+@pytest.mark.ckan_config("ckanext.auth.include_frontend_login_token", True)
+@pytest.mark.usefixtures("with_plugins")
+def test_logout_with_superseded_token_keeps_newer_session(test_request_context):
+    if not plugins.plugin_loaded("auth"):
+        pytest.skip("ckanext-auth is not loaded")
+
+    password = "correct-horse-battery"
+    with test_request_context():
+        user = factories.User(password=password)
+        first = get_action("user_login")(
+            {}, {"id": user["name"], "password": password}
+        )
+        first_token = first.get("frontend_token")
+        second = get_action("user_login")(
+            {}, {"id": user["name"], "password": password}
+        )
+        second_token = second.get("frontend_token")
+        assert first_token and second_token
+        assert first_token != second_token
+
+    with test_request_context(headers={"Authorization": first_token}):
+        with pytest.raises(NotAuthorized):
+            get_action("user_logout")({}, {"id": user["id"]})
+        get_action("user_logout")(
+            {"user": user["name"]}, {"id": user["id"]}
+        )
+
+    owner = get_user_from_token(second_token, update_access_time=False)
+    assert owner is not None
+    assert owner.name == user["name"]
+
+
+@pytest.mark.ckan_config("ckanext.auth.include_frontend_login_token", True)
+@pytest.mark.usefixtures("with_plugins")
+def test_logout_revokes_only_the_presented_session_token(test_request_context):
+    if not plugins.plugin_loaded("auth"):
+        pytest.skip("ckanext-auth is not loaded")
+
+    with test_request_context():
+        user = factories.User()
+        session_token = _mint_frontend_token(user)
+        other = get_action("api_token_create")(
+            {"ignore_auth": True, "user": user["name"]},
+            {"user": user["name"], "name": "datapusher"},
+        )
+        other_token = other["token"]
+
+    with test_request_context(headers={"Authorization": session_token}):
+        get_action("user_logout")(
+            {"user": user["name"]}, {"id": user["id"]}
+        )
+
+    assert get_user_from_token(session_token, update_access_time=False) is None
+    other_owner = get_user_from_token(other_token, update_access_time=False)
+    assert other_owner is not None
+    assert other_owner.name == user["name"]
+
+
+@pytest.mark.ckan_config("ckanext.auth.include_frontend_login_token", True)
+@pytest.mark.usefixtures("with_plugins")
+def test_logout_without_credential_does_not_revoke_session(test_request_context):
+    if not plugins.plugin_loaded("auth"):
+        pytest.skip("ckanext-auth is not loaded")
+
+    with test_request_context():
+        user = factories.User()
+        token = _mint_frontend_token(user)
+
+        with pytest.raises(NotAuthorized):
+            get_action("user_logout")({}, {"id": user["id"]})
+
+        owner = get_user_from_token(token, update_access_time=False)
+        assert owner is not None
+        assert owner.name == user["name"]
+
+
+@pytest.mark.ckan_config("ckanext.auth.include_frontend_login_token", True)
+@pytest.mark.usefixtures("with_plugins")
+def test_logout_with_another_users_token_keeps_victim_session(
+    test_request_context,
+):
+    if not plugins.plugin_loaded("auth"):
+        pytest.skip("ckanext-auth is not loaded")
+
+    with test_request_context():
+        victim = factories.User()
+        attacker = factories.User()
+        victim_token = _mint_frontend_token(victim)
+        attacker_token = _mint_frontend_token(attacker)
+
+    with test_request_context(headers={"Authorization": attacker_token}):
+        get_action("user_logout")(
+            {"user": attacker["name"]}, {"id": victim["id"]}
+        )
+
+    victim_owner = get_user_from_token(victim_token, update_access_time=False)
+    assert victim_owner is not None
+    assert victim_owner.name == victim["name"]
+    assert get_user_from_token(attacker_token, update_access_time=False) is None
