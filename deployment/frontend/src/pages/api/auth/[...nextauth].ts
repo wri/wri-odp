@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import NextAuth from 'next-auth';
+import { env } from '@/env.mjs';
 import { authOptions } from '@/server/auth';
 import {
     clientIp,
@@ -11,6 +12,7 @@ import {
     recordLoginSuccess,
 } from '@/server/loginRateLimit';
 import { runWithClientIp } from '@/server/loginClientIp';
+import { nextAuthErrorUrl } from '@/server/nextAuthErrorUrl';
 
 const nextAuth = NextAuth(authOptions);
 
@@ -22,6 +24,24 @@ function isCredentialsCallback(req: NextApiRequest): boolean {
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
         setTimeout(resolve, ms);
+    });
+}
+
+function lockoutResponse(
+    res: NextApiResponse,
+    retryAfter: number
+) {
+    res.setHeader('Retry-After', String(retryAfter));
+    return res.status(429).json({
+        error: LOGIN_LOCKOUT_MESSAGE,
+        url: nextAuthErrorUrl(
+            env.NEXTAUTH_URL ??
+                process.env.NEXTAUTH_URL ??
+                (process.env.VERCEL_URL
+                    ? `https://${process.env.VERCEL_URL}`
+                    : 'http://localhost:3000'),
+            LOGIN_LOCKOUT_MESSAGE
+        ),
     });
 }
 
@@ -46,11 +66,7 @@ async function handleAuthRequest(
     const account = normalizeAccount(req.body?.username);
     const retryAfter = loginRetryAfter(ip, account);
     if (retryAfter) {
-        res.setHeader('Retry-After', String(retryAfter));
-        return res.status(429).json({
-            error: LOGIN_LOCKOUT_MESSAGE,
-            url: null,
-        });
+        return lockoutResponse(res, retryAfter);
     }
 
     const delayMs = loginFailureDelayMs(ip, account);
@@ -70,11 +86,7 @@ async function handleAuthRequest(
         recordLoginFailure(ip, account);
         const lockedFor = loginRetryAfter(ip, account);
         if (lockedFor && !res.headersSent) {
-            res.setHeader('Retry-After', String(lockedFor));
-            return res.status(429).json({
-                error: LOGIN_LOCKOUT_MESSAGE,
-                url: null,
-            });
+            return lockoutResponse(res, lockedFor);
         }
     } else if (res.statusCode > 0 && res.statusCode < 400) {
         recordLoginSuccess(account);
