@@ -16,6 +16,8 @@ export function sysadminFromCkanSession(
     return status.state === 'active' && status.sysadmin === true;
 }
 
+export const CKAN_SESSION_TIMEOUT_MS = 5000;
+
 export async function checkCkanSession(
     apiKey: string,
     ckanUrl: string
@@ -30,6 +32,7 @@ export async function checkCkanSession(
                     'Content-Type': 'application/json',
                 },
                 body: JSON.stringify({}),
+                signal: AbortSignal.timeout(CKAN_SESSION_TIMEOUT_MS),
             }
         );
         if (!response.ok) {
