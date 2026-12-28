@@ -101,8 +101,21 @@ def test_api_token_create_stamps_exp_and_authenticates():
 
 
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
-def test_persistent_token_create_uses_long_ttl():
+def test_persistent_name_does_not_extend_regular_user_token():
     user = factories.User()
+    for name in ("frontend-sysadmin", "ckan-api-key-mine"):
+        created = get_action("api_token_create")(
+            {"user": user["name"]}, {"user": user["name"], "name": name}
+        )
+        claims = jwt.decode(created["token"], options={"verify_signature": False})
+        assert claims["exp"] == (
+            claims["iat"] + api_token_logic.DEFAULT_API_TTL_SECONDS
+        )
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_persistent_token_create_uses_long_ttl():
+    user = factories.Sysadmin()
     created = get_action("api_token_create")(
         {"ignore_auth": True, "user": user["name"]},
         {"user": user["name"], "name": "frontend-sysadmin"},

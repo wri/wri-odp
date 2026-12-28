@@ -163,6 +163,26 @@ def _enforce_legacy_expiry(data: Mapping[str, Any]) -> Mapping[str, Any]:
     return data
 
 
+def _is_sysadmin_user(user: Optional[str]) -> bool:
+    if not user:
+        return False
+    from ckan.model import User
+
+    user_obj = User.get(user)
+    return bool(user_obj is not None and user_obj.sysadmin)
+
+
+def ttl_for_new_token(name: Optional[str], user: Optional[str]) -> int:
+    """Lifetime for a token being minted for ``user``.
+
+    Callers choose the token name, so a persistent name alone must not extend
+    the lifetime. Only sysadmin-owned tokens get the persistent TTL.
+    """
+    if is_persistent_token_name(name) and not _is_sysadmin_user(user):
+        return api_ttl_seconds()
+    return ttl_for_name(name)
+
+
 def stamp_expiry(
     data: dict[str, Any], jti: str, data_dict: dict[str, Any]
 ) -> dict[str, Any]:
@@ -173,7 +193,7 @@ def stamp_expiry(
         issued_at_int = int(issued_at) if issued_at is not None else now
     except (TypeError, ValueError):
         issued_at_int = now
-    ttl = ttl_for_name(data_dict.get("name"))
+    ttl = ttl_for_new_token(data_dict.get("name"), data_dict.get("user"))
     data = dict(data)
     data["exp"] = issued_at_int + ttl
     return data
