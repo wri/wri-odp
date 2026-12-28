@@ -76,7 +76,15 @@ def is_reset_api_path(path: str) -> bool:
     return login_guard.is_action_api_path(path, "password_reset")
 
 
+def is_reset_web_path(path: str) -> bool:
+    """Match CKAN core's reset request form, which also sends reset mail."""
+    return path.rstrip("/").endswith("/user/reset")
+
+
 def email_from_request(request) -> str:
+    if is_reset_web_path(request.path):
+        # The core form accepts an email address or a username in ``user``.
+        return login_guard.normalize_account(request.form.get("user"))
     payload: dict[str, Any] = {}
     if request.is_json:
         payload = request.get_json(silent=True) or {}
@@ -125,7 +133,7 @@ def record_request(email: str, ip: str) -> int:
     return locked_for
 
 
-def too_many_requests_response(retry_after_seconds: int):
+def too_many_requests_response(retry_after_seconds: int, api: bool = True):
     return login_guard.too_many_requests_response(
-        retry_after_seconds, True, LOCKOUT_MESSAGE
+        retry_after_seconds, api, LOCKOUT_MESSAGE
     )

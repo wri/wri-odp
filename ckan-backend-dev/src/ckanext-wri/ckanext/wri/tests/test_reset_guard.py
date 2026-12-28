@@ -1,4 +1,9 @@
+from types import SimpleNamespace
+
+from flask import Flask
+
 from ckanext.wri.logic import login_guard, reset_guard
+from ckanext.wri.plugin import WriPlugin
 
 
 def setup_function():
@@ -22,6 +27,30 @@ def test_reset_paths_match_prefixed_and_unprefixed_urls():
     assert not reset_guard.is_reset_api_path("/api/3/action/user_login")
 
 
+def test_reset_web_path_matches_only_the_request_form():
+    assert reset_guard.is_reset_web_path("/user/reset")
+    assert reset_guard.is_reset_web_path("/private-admin/en/user/reset/")
+    assert not reset_guard.is_reset_web_path("/user/reset/some-user-id")
+
+
+def test_web_reset_form_is_throttled(monkeypatch):
+    monkeypatch.setattr(login_guard, "_redis", lambda: None)
+    app = Flask(__name__)
+    app.add_url_rule(
+        "/user/reset", "reset", lambda: "sent", methods=["POST"]
+    )
+    WriPlugin.make_middleware(SimpleNamespace(), app, {})
+    client = app.test_client()
+
+    for _ in range(reset_guard.DEFAULT_MAX_EMAIL_REQUESTS):
+        response = client.post("/user/reset", data={"user": "Victim@example.com"})
+        assert response.status_code == 200
+    response = client.post("/user/reset", data={"user": "victim@example.com"})
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
+    assert not response.is_json
+
+
 def test_email_locks_after_max_requests():
     email = "probe@example.com"
     ip = "203.0.113.20"
@@ -42,6 +71,7 @@ def test_ip_locks_after_max_requests_across_emails():
 
 def test_email_from_request_reads_json_encoded_form_body():
     class JsonFormReq:
+        path = "/api/3/action/password_reset"
         is_json = False
         data = b'{"email":"Probe@Example.COM"}=1'
         form = {'{"email":"Probe@Example.COM"}': "1"}

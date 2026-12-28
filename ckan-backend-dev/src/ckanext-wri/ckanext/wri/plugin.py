@@ -622,12 +622,15 @@ class WriPlugin(plugins.SingletonPlugin):
             request = toolkit.request
             if request.method != "POST":
                 return None
-            if reset_guard.is_reset_api_path(request.path):
+            is_reset_api = reset_guard.is_reset_api_path(request.path)
+            if is_reset_api or reset_guard.is_reset_web_path(request.path):
                 email = reset_guard.email_from_request(request)
                 ip = login_guard.client_ip(request)
                 retry_after = reset_guard.retry_after(email, ip)
                 if retry_after:
-                    return reset_guard.too_many_requests_response(retry_after)
+                    return reset_guard.too_many_requests_response(
+                        retry_after, is_reset_api
+                    )
                 reset_guard.record_request(email, ip)
                 return None
             if not (
