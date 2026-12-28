@@ -101,10 +101,12 @@ export function buildCkanProxyUrl(
         return null;
     }
 
-    const url = new URL(resolvedPath, base.origin);
+    const pathname = `${base.pathname.replace(/\/+$/, '')}${resolvedPath}`;
+    const url = new URL(base.origin);
+    url.pathname = pathname;
     if (
         url.origin !== base.origin ||
-        url.pathname !== resolvedPath ||
+        url.pathname !== pathname ||
         url.username ||
         url.password
     ) {

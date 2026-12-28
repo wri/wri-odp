@@ -73,7 +73,28 @@ describe('buildCkanProxyUrl', () => {
         );
 
         expect(url?.origin).toBe('http://localhost:5000');
-        expect(url?.pathname).toBe('/api/3/action/package_show');
+        expect(url?.pathname).toBe('/private-admin/api/3/action/package_show');
+    });
+
+    it('keeps the Compose CKAN mount path', () => {
+        const url = buildCkanProxyUrl(
+            '/api/3/action/datastore_info',
+            'http://ckan-dev:5000/private-admin/en'
+        );
+
+        expect(url?.origin).toBe('http://ckan-dev:5000');
+        expect(url?.pathname).toBe(
+            '/private-admin/en/api/3/action/datastore_info'
+        );
+    });
+
+    it('builds an origin-only CKAN URL without a mount path', () => {
+        const url = buildCkanProxyUrl(
+            '/api/3/action/resource_show',
+            'http://localhost:5000'
+        );
+
+        expect(url?.pathname).toBe('/api/3/action/resource_show');
     });
 
     it('rejects paths that would leave the CKAN origin', () => {
