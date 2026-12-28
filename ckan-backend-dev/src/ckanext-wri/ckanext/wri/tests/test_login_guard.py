@@ -1,3 +1,7 @@
+import pytest
+from ckan import model
+import ckan.tests.factories as factories
+
 from ckanext.wri.logic import login_guard
 
 
@@ -121,6 +125,27 @@ def test_account_from_request_reads_json_and_form_api_bodies():
     assert login_guard.account_from_request(RawFormReq()) == "formuser"
     assert login_guard.account_from_request(JsonFormReq()) == "victim"
     assert login_guard.account_from_request(EmptyJsonFormReq()) == "formvictim"
+
+
+@pytest.mark.usefixtures("with_plugins")
+def test_username_and_email_share_one_account_limit():
+    user = factories.User()
+    user_obj = model.User.get(user["name"])
+    user_id, email = user_obj.id, user_obj.email
+    ip = "203.0.113.14"
+    assert login_guard.canonical_account(user["name"].upper()) == user_id
+    assert login_guard.canonical_account(user_id) == user_id
+    assert login_guard.canonical_account(email.upper()) == user_id
+    assert login_guard.canonical_account("no-such-user") == "no-such-user"
+
+    for _ in range(login_guard.DEFAULT_MAX_ACCOUNT_FAILURES):
+        login_guard.record_failure(
+            login_guard.canonical_account(user["name"]), ip
+        )
+    assert (
+        login_guard.lock_retry_after(login_guard.canonical_account(email), ip)
+        > 0
+    )
 
 
 def test_login_paths_match_prefixed_and_unprefixed_urls():

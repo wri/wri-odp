@@ -377,7 +377,7 @@ def json_form_payload(form) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def account_from_request(request) -> str:
+def _submitted_account(request) -> str:
     form = _request_form(request)
     if is_login_api_path(request.path):
         payload: dict[str, Any] = {}
@@ -401,6 +401,38 @@ def account_from_request(request) -> str:
             or form.get("email")
         )
     return normalize_account(form.get("login") or form.get("id"))
+
+
+def canonical_account(identifier: str) -> str:
+    """Map a username, user ID, or email to one key per user.
+
+    Login accepts a username or an email, so keying limits on the submitted
+    value would give one account a separate bucket for each. Unknown
+    identifiers keep their normalized value.
+    """
+    identifier = normalize_account(identifier)
+    if not identifier:
+        return ""
+    try:
+        from sqlalchemy import func
+
+        from ckan import model
+
+        user = model.User.get(identifier)
+        if user is None:
+            user = (
+                model.Session.query(model.User)
+                .filter(func.lower(model.User.email) == identifier)
+                .first()
+            )
+        return user.id if user is not None else identifier
+    except Exception:
+        log.debug("Could not resolve login identifier", exc_info=True)
+        return identifier
+
+
+def account_from_request(request) -> str:
+    return canonical_account(_submitted_account(request))
 
 
 def login_failed(request, response) -> bool:
