@@ -13,6 +13,7 @@ import type { CkanResponse } from '@/schema/ckan.schema';
 import AzureAdProvider from 'next-auth/providers/azure-ad';
 import { randomUUID } from 'crypto';
 import {
+  SESSION_MAX_AGE_SECONDS,
   hasRevocableSessionId,
   isSessionRevoked,
   revokeSession,
@@ -113,9 +114,6 @@ async function revokeCkanSession(
  *
  * @see https://next-auth.js.org/configuration/options
  */
-/** CKAN frontend_token lifetime. Keep in sync with ckanext.wri.api_token.session_ttl. */
-const CKAN_SESSION_TTL_SECONDS = 12 * 60 * 60;
-
 export const authOptions: NextAuthOptions = {
   pages: {
     signIn: '/',
@@ -126,10 +124,10 @@ export const authOptions: NextAuthOptions = {
   },
   session: {
     strategy: 'jwt',
-    maxAge: CKAN_SESSION_TTL_SECONDS,
+    maxAge: SESSION_MAX_AGE_SECONDS,
   },
   jwt: {
-    maxAge: CKAN_SESSION_TTL_SECONDS,
+    maxAge: SESSION_MAX_AGE_SECONDS,
   },
   events: {
     async signOut({ token }) {

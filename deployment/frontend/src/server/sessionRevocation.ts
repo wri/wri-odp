@@ -2,6 +2,10 @@ const revokedSessions = new Map<string, number>();
 const REDIS_KEY_PREFIX = 'wri:session:revoked:';
 export const REDIS_CONNECT_TIMEOUT_MS = 2000;
 export const REDIS_COMMAND_TIMEOUT_MS = 2000;
+/** NextAuth session maxAge. Keep in sync with ckanext.wri.api_token.session_ttl. */
+export const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
+/** Covers refreshes in flight during logout and NextAuth's JWT clock tolerance. */
+export const REVOCATION_GRACE_SECONDS = 60;
 
 type RedisClient = {
     set: (
@@ -158,11 +162,14 @@ export async function revokeSession(
     if (!sid) {
         return;
     }
-    const fallbackExpiry = nowSeconds() + 12 * 60 * 60;
+    // NextAuth extends the JWT expiry on refresh without changing sid, so the
+    // presented cookie may expire before a refreshed copy of the same session.
+    const latestRefreshExpiry =
+        nowSeconds() + SESSION_MAX_AGE_SECONDS + REVOCATION_GRACE_SECONDS;
     const expiry =
-        typeof expiresAt === 'number' && expiresAt > nowSeconds()
-            ? expiresAt
-            : fallbackExpiry;
+        typeof expiresAt === 'number' && Number.isFinite(expiresAt)
+            ? Math.max(expiresAt, latestRefreshExpiry)
+            : latestRefreshExpiry;
     rememberLocally(sid, expiry);
 
     const redis = await getRedisClient();

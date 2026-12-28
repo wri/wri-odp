@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     REDIS_CONNECT_TIMEOUT_MS,
+    REVOCATION_GRACE_SECONDS,
+    SESSION_MAX_AGE_SECONDS,
     clearLocalSessionRevocationForTests,
     hasRevocableSessionId,
     isSessionRevoked,
@@ -74,6 +76,35 @@ describe('sessionRevocation', () => {
         clearLocalSessionRevocationForTests();
         expect(await isSessionRevoked(sid)).toBe(true);
     });
+
+    it.each([
+        ['local memory', false],
+        ['Redis', true],
+    ])(
+        'outlives a refreshed cookie when an older one signs out (%s)',
+        async (_store, useRedis) => {
+            vi.useFakeTimers();
+            const signedOutAt = Date.now();
+            setSessionRevocationRedisForTests(
+                useRedis ? createMemoryRedis() : null
+            );
+            const sid = 'session-refreshed';
+            await revokeSession(sid, Math.floor(signedOutAt / 1000) + 60);
+            if (useRedis) {
+                clearLocalSessionRevocationForTests();
+            }
+
+            vi.setSystemTime(signedOutAt + SESSION_MAX_AGE_SECONDS * 1000);
+            expect(await isSessionRevoked(sid)).toBe(true);
+
+            vi.setSystemTime(
+                signedOutAt +
+                    (SESSION_MAX_AGE_SECONDS + REVOCATION_GRACE_SECONDS + 1) *
+                        1000
+            );
+            expect(await isSessionRevoked(sid)).toBe(false);
+        }
+    );
 
     it('adds the Redis password to a password-free URL', () => {
         expect(
