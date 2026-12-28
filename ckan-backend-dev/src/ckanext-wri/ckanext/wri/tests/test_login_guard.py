@@ -3,6 +3,32 @@ from ckanext.wri.logic import login_guard
 
 def setup_function():
     login_guard._MEMORY.clear()
+    login_guard._memory_ops = 0
+
+
+def test_memory_ttl_deletes_expired_lock(monkeypatch):
+    monkeypatch.setattr(login_guard, "_redis", lambda: None)
+    login_guard._memory_set("wri:login:lock:acct:probe", 1, 1)
+    login_guard._MEMORY["wri:login:lock:acct:probe"] = (1, 0)
+    assert login_guard._memory_ttl("wri:login:lock:acct:probe") == 0
+    assert "wri:login:lock:acct:probe" not in login_guard._MEMORY
+
+
+def test_memory_fallback_evicts_expired_keys_without_revisit(monkeypatch):
+    monkeypatch.setattr(login_guard, "_redis", lambda: None)
+    monkeypatch.setattr(login_guard, "_MEMORY_SWEEP_EVERY", 1)
+    login_guard._MEMORY["stale"] = (1, 0)
+    login_guard._memory_set("fresh", 1, 60)
+    assert "stale" not in login_guard._MEMORY
+    assert "fresh" in login_guard._MEMORY
+
+
+def test_memory_fallback_caps_unique_keys(monkeypatch):
+    monkeypatch.setattr(login_guard, "_redis", lambda: None)
+    monkeypatch.setattr(login_guard, "_MEMORY_MAX_KEYS", 3)
+    for index in range(6):
+        login_guard._memory_set(f"acct-{index}", 1, 60)
+    assert len(login_guard._MEMORY) <= 3
 
 
 def test_normalize_account_lowercases_and_strips():

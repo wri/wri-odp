@@ -27,6 +27,9 @@ DEFAULT_DELAY_STEP_SECONDS = 0.4
 DEFAULT_DELAY_CAP_SECONDS = 2.0
 
 _MEMORY: dict[str, tuple[int, float]] = {}
+_MEMORY_MAX_KEYS = 4096
+_MEMORY_SWEEP_EVERY = 64
+_memory_ops = 0
 
 
 def _config_int(key: str, default: int) -> int:
@@ -84,6 +87,33 @@ def _redis():
     return None
 
 
+def _memory_purge_expired(now: Optional[float] = None) -> None:
+    ts = time.time() if now is None else now
+    expired = [key for key, (_, expires) in _MEMORY.items() if expires <= ts]
+    for key in expired:
+        _MEMORY.pop(key, None)
+
+
+def _memory_enforce_limit() -> None:
+    if len(_MEMORY) <= _MEMORY_MAX_KEYS:
+        return
+    _memory_purge_expired()
+    overflow = len(_MEMORY) - _MEMORY_MAX_KEYS
+    if overflow <= 0:
+        return
+    oldest = sorted(_MEMORY.items(), key=lambda item: item[1][1])[:overflow]
+    for key, _ in oldest:
+        _MEMORY.pop(key, None)
+
+
+def _memory_maybe_sweep() -> None:
+    global _memory_ops
+    _memory_ops += 1
+    if _memory_ops % _MEMORY_SWEEP_EVERY == 0:
+        _memory_purge_expired()
+        _memory_enforce_limit()
+
+
 def _memory_get(key: str) -> int:
     item = _MEMORY.get(key)
     if not item:
@@ -97,6 +127,8 @@ def _memory_get(key: str) -> int:
 
 def _memory_set(key: str, value: int, ttl: int) -> None:
     _MEMORY[key] = (value, time.time() + ttl)
+    _memory_maybe_sweep()
+    _memory_enforce_limit()
 
 
 def _memory_ttl(key: str) -> int:
@@ -105,7 +137,10 @@ def _memory_ttl(key: str) -> int:
         return 0
     _, expires = item
     remaining = int(expires - time.time())
-    return remaining if remaining > 0 else 0
+    if remaining <= 0:
+        _MEMORY.pop(key, None)
+        return 0
+    return remaining
 
 
 def _memory_delete(*keys: str) -> None:
