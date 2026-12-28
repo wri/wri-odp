@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    REDIS_CONNECT_TIMEOUT_MS,
     clearLocalSessionRevocationForTests,
     hasRevocableSessionId,
     isSessionRevoked,
@@ -8,6 +9,14 @@ import {
     revokeSession,
     setSessionRevocationRedisForTests,
 } from '../src/server/sessionRevocation';
+
+const redisMock = vi.hoisted(() => ({
+    createClient: vi.fn(),
+}));
+
+vi.mock('redis', () => ({
+    createClient: redisMock.createClient,
+}));
 
 function createMemoryRedis() {
     const store = new Map<string, number>();
@@ -26,8 +35,21 @@ function createMemoryRedis() {
 }
 
 describe('sessionRevocation', () => {
+    const originalRedisUrl = process.env.REDIS_URL;
+
     beforeEach(() => {
         resetSessionRevocationForTests();
+        redisMock.createClient.mockReset();
+        delete process.env.REDIS_URL;
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        if (originalRedisUrl === undefined) {
+            delete process.env.REDIS_URL;
+        } else {
+            process.env.REDIS_URL = originalRedisUrl;
+        }
     });
 
     it('marks a session id as revoked until it expires', async () => {
@@ -75,5 +97,61 @@ describe('sessionRevocation', () => {
                 'other'
             )
         ).toBe('redis://:already@wri-prod-redis-master:6379/2');
+    });
+
+    it('falls back when Redis connect never completes', async () => {
+        process.env.REDIS_URL = 'redis://127.0.0.1:1/2';
+        const destroy = vi.fn();
+        redisMock.createClient.mockReturnValue({
+            on: vi.fn(),
+            connect: () => new Promise(() => undefined),
+            destroy,
+        });
+
+        vi.useFakeTimers();
+        const pending = isSessionRevoked('session-hang');
+        await vi.advanceTimersByTimeAsync(REDIS_CONNECT_TIMEOUT_MS + 500);
+        await expect(pending).resolves.toBe(false);
+        expect(destroy).toHaveBeenCalled();
+    });
+
+    it('reconnects on a later check after a failed Redis connection', async () => {
+        process.env.REDIS_URL = 'redis://127.0.0.1:6379/2';
+        const store = new Map<string, number>();
+        redisMock.createClient
+            .mockReturnValueOnce({
+                on: vi.fn(),
+                connect: async () => {
+                    throw new Error('connect refused');
+                },
+                destroy: vi.fn(),
+            })
+            .mockReturnValueOnce({
+                on: vi.fn(),
+                connect: async () => undefined,
+                destroy: vi.fn(),
+                async set(key: string, _value: string, options: { EX: number }) {
+                    store.set(key, Math.floor(Date.now() / 1000) + options.EX);
+                },
+                async ttl(key: string) {
+                    const expiresAt = store.get(key);
+                    if (!expiresAt) {
+                        return -2;
+                    }
+                    return Math.max(
+                        0,
+                        expiresAt - Math.floor(Date.now() / 1000)
+                    );
+                },
+            });
+
+        expect(await isSessionRevoked('session-retry')).toBe(false);
+        await revokeSession(
+            'session-retry',
+            Math.floor(Date.now() / 1000) + 60
+        );
+        clearLocalSessionRevocationForTests();
+        expect(await isSessionRevoked('session-retry')).toBe(true);
+        expect(redisMock.createClient).toHaveBeenCalledTimes(2);
     });
 });

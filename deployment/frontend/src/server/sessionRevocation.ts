@@ -1,5 +1,7 @@
 const revokedSessions = new Map<string, number>();
 const REDIS_KEY_PREFIX = 'wri:session:revoked:';
+export const REDIS_CONNECT_TIMEOUT_MS = 2000;
+export const REDIS_COMMAND_TIMEOUT_MS = 2000;
 
 type RedisClient = {
     set: (
@@ -8,6 +10,7 @@ type RedisClient = {
         options: { EX: number }
     ) => Promise<unknown>;
     ttl: (key: string) => Promise<number>;
+    destroy?: () => void;
 };
 
 let redisClientPromise: Promise<RedisClient | null> | null = null;
@@ -56,6 +59,66 @@ export function redisConnectionUrl(
     }
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error('Redis timeout'));
+        }, ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => {
+        if (timer) {
+            clearTimeout(timer);
+        }
+    });
+}
+
+function disposeRedisClient(client: RedisClient | null | undefined): void {
+    try {
+        client?.destroy?.();
+    } catch {
+        // Session checks still fall back locally if teardown fails.
+    }
+}
+
+async function dropRedisClient(): Promise<void> {
+    const pending = redisClientPromise;
+    redisClientPromise = null;
+    if (!pending) {
+        return;
+    }
+    disposeRedisClient(await pending.catch(() => null));
+}
+
+async function connectRedis(url: string): Promise<RedisClient> {
+    const { createClient } = await import('redis');
+    // node-redis retries connect() until reconnectStrategy returns false.
+    // The default strategy only caps the delay, so a refused connection
+    // would otherwise leave session checks waiting indefinitely.
+    const client = createClient({
+        url,
+        disableOfflineQueue: true,
+        commandOptions: {
+            timeout: REDIS_COMMAND_TIMEOUT_MS,
+            rejectInFlight: true,
+        },
+        socket: {
+            connectTimeout: REDIS_CONNECT_TIMEOUT_MS,
+            reconnectStrategy: false,
+        },
+    });
+    client.on('error', (error) => {
+        console.error('Session revocation Redis error', error);
+    });
+    try {
+        await withTimeout(client.connect(), REDIS_CONNECT_TIMEOUT_MS + 500);
+        return client;
+    } catch (error) {
+        disposeRedisClient(client);
+        throw error;
+    }
+}
+
 async function getRedisClient(): Promise<RedisClient | null> {
     if (redisClientForTests !== undefined) {
         return redisClientForTests;
@@ -67,13 +130,7 @@ async function getRedisClient(): Promise<RedisClient | null> {
     if (!redisClientPromise) {
         redisClientPromise = (async () => {
             try {
-                const { createClient } = await import('redis');
-                const client = createClient({ url });
-                client.on('error', (error) => {
-                    console.error('Session revocation Redis error', error);
-                });
-                await client.connect();
-                return client;
+                return await connectRedis(url);
             } catch (error) {
                 console.error(
                     'Failed to connect session revocation Redis',
@@ -111,9 +168,13 @@ export async function revokeSession(
         return;
     }
     try {
-        await redis.set(redisKey(sid), '1', { EX: ttlSeconds(expiry) });
+        await withTimeout(
+            redis.set(redisKey(sid), '1', { EX: ttlSeconds(expiry) }),
+            REDIS_COMMAND_TIMEOUT_MS
+        );
     } catch (error) {
         console.error('Failed to persist session revocation', error);
+        await dropRedisClient();
     }
 }
 
@@ -140,7 +201,10 @@ export async function isSessionRevoked(
         return false;
     }
     try {
-        const remaining = await redis.ttl(redisKey(sid));
+        const remaining = await withTimeout(
+            redis.ttl(redisKey(sid)),
+            REDIS_COMMAND_TIMEOUT_MS
+        );
         if (remaining > 0) {
             rememberLocally(sid, nowSeconds() + remaining);
             return true;
@@ -148,6 +212,7 @@ export async function isSessionRevoked(
         return false;
     } catch (error) {
         console.error('Failed to read session revocation', error);
+        await dropRedisClient();
         return false;
     }
 }
