@@ -75,3 +75,17 @@ def test_login_paths_match_prefixed_and_unprefixed_urls():
     assert login_guard.is_login_api_path("/private-admin/api/action/user_login")
     assert login_guard.is_login_web_path("/user/login")
     assert login_guard.is_login_web_path("/private-admin/en/user/login")
+
+
+def test_client_ip_trusts_forwarded_header_only_from_private_proxy():
+    class Req:
+        def __init__(self, remote_addr, forwarded=None):
+            self.remote_addr = remote_addr
+            self.headers = {"X-Forwarded-For": forwarded} if forwarded else {}
+
+    assert (
+        login_guard.client_ip(Req("10.0.0.8", "203.0.113.40, 10.0.0.8"))
+        == "203.0.113.40"
+    )
+    assert login_guard.client_ip(Req("8.8.8.8", "1.2.3.4")) == "8.8.8.8"
+    assert login_guard.client_ip(Req("10.0.0.8", "not-an-ip")) == "10.0.0.8"

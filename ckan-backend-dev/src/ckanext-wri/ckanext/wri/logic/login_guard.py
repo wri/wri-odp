@@ -8,6 +8,7 @@ threshold is crossed.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import time
@@ -69,11 +70,34 @@ def normalize_account(value: Optional[str]) -> str:
     return (value or "").strip().lower()
 
 
+def _parse_ip(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None
+
+
+def _is_trusted_proxy(addr: Optional[str]) -> bool:
+    parsed = _parse_ip(addr)
+    if not parsed:
+        return False
+    ip = ipaddress.ip_address(parsed)
+    return bool(ip.is_private or ip.is_loopback or ip.is_link_local)
+
+
 def client_ip(request) -> str:
+    """Return the caller IP, trusting X-Forwarded-For only from a proxy hop."""
+    remote = _parse_ip(getattr(request, "remote_addr", None)) or "unknown"
+    if not _is_trusted_proxy(remote):
+        return remote
     forwarded = request.headers.get("X-Forwarded-For", "")
     if forwarded:
-        return forwarded.split(",")[0].strip() or "unknown"
-    return request.remote_addr or "unknown"
+        candidate = _parse_ip(forwarded.split(",")[0])
+        if candidate:
+            return candidate
+    return remote
 
 
 def _redis():
