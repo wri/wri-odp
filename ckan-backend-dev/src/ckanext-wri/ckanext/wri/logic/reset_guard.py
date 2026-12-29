@@ -133,15 +133,17 @@ def retry_after(email: str, ip: str) -> int:
     return remaining
 
 
-def record_request(email: str, ip: str) -> int:
-    """Count a reset request and lock if a threshold is crossed.
+def _reserve(email: str, ip: str) -> tuple[int, int, int]:
+    """Increment email and IP counters and lock when a threshold is reached.
 
-    Returns lockout seconds when this request caused a lock. The current
-    request is still allowed; later requests see ``retry_after``.
+    Returns ``(email_count, ip_count, locked_for)``. ``email_count`` is 0
+    when the request has no email key. Redis ``INCR`` serializes workers,
+    so each caller sees a unique count.
     """
     window = window_seconds()
     lock_for = lockout_seconds()
     locked_for = 0
+    email_count = 0
 
     if email:
         email_count = login_guard._incr(_req_email_key(email), window)
@@ -154,7 +156,36 @@ def record_request(email: str, ip: str) -> int:
         login_guard._set(_lock_ip_key(ip), 1, lock_for)
         locked_for = max(locked_for, lock_for)
 
+    return email_count, ip_count, locked_for
+
+
+def record_request(email: str, ip: str) -> int:
+    """Count a reset request and lock if a threshold is crossed.
+
+    Returns lockout seconds when this request caused a lock. The request
+    that reaches the quota is still allowed; later requests see
+    ``retry_after``.
+    """
+    _, _, locked_for = _reserve(email, ip)
     return locked_for
+
+
+def admit_request(email: str, ip: str) -> int:
+    """Reserve a reset-quota slot, or return retry-after seconds.
+
+    Concurrent callers can all observe an unlocked key. Each reservation
+    still increments the shared counter, and only the request that uses
+    the last remaining slot is admitted. Excess requests receive 429.
+    """
+    remaining = retry_after(email, ip)
+    if remaining:
+        return remaining
+    email_count, ip_count, _ = _reserve(email, ip)
+    over_email = bool(email) and email_count > max_email_requests()
+    over_ip = ip_count > max_ip_requests()
+    if over_email or over_ip:
+        return retry_after(email, ip) or lockout_seconds()
+    return 0
 
 
 def too_many_requests_response(retry_after_seconds: int, api: bool = True):
