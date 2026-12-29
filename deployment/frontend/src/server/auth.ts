@@ -42,6 +42,7 @@ import {
   ckanLoginHeaders,
   currentClientIp,
 } from '@/server/loginClientIp';
+import { safeAuthRedirect } from '@/server/authRedirect';
 
 /**
  * Module augmentation for `next-auth` types. Allows us to add custom properties to the `session`
@@ -260,7 +261,7 @@ export const authOptions: NextAuthOptions = {
   },
   callbacks: {
     async redirect({ url, baseUrl }) {
-      return url.startsWith(baseUrl) ? url : baseUrl;
+      return safeAuthRedirect(url, baseUrl);
     },
     async jwt({ token, user, account }) {
       const startNewSession = Boolean(user);
