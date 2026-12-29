@@ -12,6 +12,7 @@ import ipaddress
 import json
 import logging
 import re
+import threading
 import time
 from typing import Any, Optional
 
@@ -29,6 +30,7 @@ DEFAULT_DELAY_STEP_SECONDS = 0.4
 DEFAULT_DELAY_CAP_SECONDS = 2.0
 
 _MEMORY: dict[str, tuple[int, float]] = {}
+_MEMORY_LOCK = threading.RLock()
 _MEMORY_MAX_KEYS = 4096
 _MEMORY_SWEEP_EVERY = 64
 _memory_ops = 0
@@ -167,45 +169,50 @@ def _memory_maybe_sweep() -> None:
 
 
 def _memory_get(key: str) -> int:
-    item = _MEMORY.get(key)
-    if not item:
-        return 0
-    value, expires = item
-    if expires <= time.time():
-        _MEMORY.pop(key, None)
-        return 0
-    return value
+    with _MEMORY_LOCK:
+        item = _MEMORY.get(key)
+        if not item:
+            return 0
+        value, expires = item
+        if expires <= time.time():
+            _MEMORY.pop(key, None)
+            return 0
+        return value
 
 
 def _memory_set(key: str, value: int, ttl: int) -> None:
-    _MEMORY[key] = (value, time.time() + ttl)
-    _memory_maybe_sweep()
-    _memory_enforce_limit()
+    with _MEMORY_LOCK:
+        _MEMORY[key] = (value, time.time() + ttl)
+        _memory_maybe_sweep()
+        _memory_enforce_limit()
 
 
 def _memory_ttl(key: str) -> int:
-    item = _MEMORY.get(key)
-    if not item:
-        return 0
-    _, expires = item
-    remaining = int(expires - time.time())
-    if remaining <= 0:
-        _MEMORY.pop(key, None)
-        return 0
-    return remaining
+    with _MEMORY_LOCK:
+        item = _MEMORY.get(key)
+        if not item:
+            return 0
+        _, expires = item
+        remaining = int(expires - time.time())
+        if remaining <= 0:
+            _MEMORY.pop(key, None)
+            return 0
+        return remaining
 
 
 def _memory_delete(*keys: str) -> None:
-    for key in keys:
-        _MEMORY.pop(key, None)
+    with _MEMORY_LOCK:
+        for key in keys:
+            _MEMORY.pop(key, None)
 
 
 def _memory_incr(key: str, ttl: int) -> int:
-    current = _memory_get(key)
-    value = current + 1
-    remaining = _memory_ttl(key) if current else ttl
-    _memory_set(key, value, remaining or ttl)
-    return value
+    with _MEMORY_LOCK:
+        current = _memory_get(key)
+        value = current + 1
+        remaining = _memory_ttl(key) if current else ttl
+        _memory_set(key, value, remaining or ttl)
+        return value
 
 
 def _redis_command(command, fallback):
