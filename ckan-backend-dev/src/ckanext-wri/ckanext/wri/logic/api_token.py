@@ -363,7 +363,7 @@ def user_session_validate(
     if not user:
         raise toolkit.NotAuthorized("Have to be logged in")
     user_obj = context["model"].User.get(user)
-    if user_obj is None:
+    if user_obj is None or not user_obj.is_active:
         raise toolkit.NotAuthorized("Have to be logged in")
     return {"name": user_obj.name, "sysadmin": bool(user_obj.sysadmin)}
 

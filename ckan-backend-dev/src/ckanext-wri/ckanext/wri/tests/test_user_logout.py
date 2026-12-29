@@ -1,6 +1,7 @@
 import pytest
 from ckan.lib.api_token import get_user_from_token
 from ckan.logic import NotAuthorized, get_action
+import ckan.model as model
 import ckan.plugins as plugins
 import ckan.tests.factories as factories
 
@@ -42,6 +43,31 @@ def test_user_session_validate_accepts_logged_in_user():
     result = get_action("user_session_validate")({"user": user["name"]}, {})
     assert result["name"] == user["name"]
     assert result["sysadmin"] is False
+
+
+@pytest.mark.usefixtures("with_plugins", "test_request_context")
+def test_user_session_validate_rejects_inactive_user():
+    user = factories.User()
+    user_obj = model.User.get(user["id"])
+    user_obj.state = "pending"
+    model.Session.commit()
+
+    with pytest.raises(NotAuthorized):
+        get_action("user_session_validate")({"user": user["name"]}, {})
+
+
+@pytest.mark.usefixtures("with_plugins")
+def test_user_session_validate_http_rejects_deleted_user(app):
+    user = factories.Sysadmin()
+    token = _mint_frontend_token(user)
+    get_action("user_delete")({"ignore_auth": True}, {"id": user["id"]})
+
+    response = app.post(
+        "/api/3/action/user_session_validate",
+        headers={"Authorization": token},
+    )
+    assert response.status_code == 403
+    assert response.json["success"] is False
 
 
 @pytest.mark.usefixtures("with_plugins", "test_request_context")
