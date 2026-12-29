@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PasswordSchema } from '@/schema/password.schema';
 
 export const UserFormSchema = z.object({
     id: z.string().optional(),
@@ -6,9 +7,9 @@ export const UserFormSchema = z.object({
     fullname: z.string().optional(),
     image_url: z.string().optional(),
     email: z.string().email('Email is invalid'),
-    oldpassword: z.string().min(8).max(100).nullable().optional(),
-    password: z.string().min(8).max(100).nullable().optional(),
-    confirm: z.string().min(8).max(100).nullable().optional(),
+    oldpassword: z.string().min(1).max(128).nullable().optional(),
+    password: z.union([PasswordSchema, z.literal('')]).nullable().optional(),
+    confirm: z.union([PasswordSchema, z.literal('')]).nullable().optional(),
     orgId: z
         .object({
             value: z.string(),

@@ -320,7 +320,7 @@ export const UserRouter = createTRPCRouter({
     .input(UserFormInviteSchema)
     .mutation(async ({ input, ctx }) => {
       const name = await getRandomUsernameFromEmail(input.email);
-      const password = generateRandomPassword(12);
+      const password = generateRandomPassword(16);
 
       const response = await fetch(
         `${env.CKAN_URL}/api/3/action/user_create`,

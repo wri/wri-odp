@@ -248,6 +248,7 @@ class WriPlugin(plugins.SingletonPlugin):
             "url_or_email_validator": wri_validators.url_or_email_validator,
             "title_validator": wri_validators.title_validator,
             "approved_tags_validator": wri_validators.approved_tags_validator,
+            "user_password_validator": wri_validators.user_password_validator,
         }
 
     # IFacets

@@ -640,3 +640,62 @@ def validate_approved_tags(context: Context, data_dict: dict):
         data_dict["tags"] = filter_approved_tags(data_dict.get("tags"))
 
     return True
+
+
+PASSWORD_MIN_LENGTH = 12
+PASSWORD_MAX_LENGTH = 128
+_COMMON_PASSWORDS = {
+    "123456789012",
+    "password1234",
+    "password123!",
+    "qwertyuiopas",
+    "letmein12345",
+    "welcome12345",
+    "adminadmin12",
+    "changeme1234",
+    "iloveyou1234",
+}
+
+
+def user_password_validator(
+    key: FlattenKey, data: FlattenDataDict, errors: FlattenErrorDict, context: Context
+) -> Any:
+    """Reject length-only passwords when an account password is set."""
+    value = data[key]
+
+    if value is missing:
+        return
+    if not isinstance(value, str):
+        errors[("password",)].append(_("Passwords must be strings"))
+        return
+    if value == "":
+        return
+    if len(value) < PASSWORD_MIN_LENGTH:
+        errors[("password",)].append(
+            _("Your password must be 12 characters or longer")
+        )
+        return
+    if len(value) > PASSWORD_MAX_LENGTH:
+        errors[("password",)].append(
+            _("Your password must be 128 characters or fewer")
+        )
+        return
+    if value.isdigit():
+        errors[("password",)].append(_("Your password cannot be only numbers"))
+        return
+    if value.lower() in _COMMON_PASSWORDS:
+        errors[("password",)].append(_("That password is too common"))
+        return
+
+    username = data.get(("name",), "")
+    email = data.get(("email",), "")
+    candidates = []
+    if isinstance(username, str) and username:
+        candidates.append(username.lower())
+    if isinstance(email, str) and email:
+        candidates.append(email.lower())
+        candidates.append(email.split("@", 1)[0].lower())
+    if value.lower() in candidates:
+        errors[("password",)].append(
+            _("Your password cannot match your username or email")
+        )
