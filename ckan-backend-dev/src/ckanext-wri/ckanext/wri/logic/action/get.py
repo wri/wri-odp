@@ -937,6 +937,7 @@ def group_activity_list_wri(context: Context, data_dict: DataDict):
 
 @logic.side_effect_free
 def user_list_wri(context: Context, data_dict: DataDict):
+    _check_access("user_list_wri", context, data_dict)
     model = context["model"]
     user = context.get("user")
     is_sysadmin = authz.is_sysadmin(user)

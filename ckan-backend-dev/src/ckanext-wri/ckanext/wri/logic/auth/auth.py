@@ -366,3 +366,30 @@ def user_logout(context: Context, data_dict: DataDict) -> AuthResult:
     if context.get("user"):
         return {"success": True}
     return {"success": False, "msg": tk._("Have to be logged in")}
+
+
+def _require_logged_in_user(context: Context) -> AuthResult:
+    if context.get("user"):
+        return {"success": True}
+    return {
+        "success": False,
+        "msg": tk._("You must be logged in to list users."),
+    }
+
+
+@tk.chained_auth_function
+def user_list(next_auth, context: Context, data_dict: DataDict) -> AuthResult:
+    """Keep the account directory off the public internet.
+
+    CKAN leaves user_list open when ckan.auth.public_user_details is true.
+    Authenticated callers still need the list to add team and topic members.
+    """
+    logged_in = _require_logged_in_user(context)
+    if not logged_in["success"]:
+        return logged_in
+    return next_auth(context, data_dict)
+
+
+def user_list_wri(context: Context, data_dict: DataDict) -> AuthResult:
+    """user_list_wri returns the same directory plus organization membership."""
+    return _require_logged_in_user(context)
