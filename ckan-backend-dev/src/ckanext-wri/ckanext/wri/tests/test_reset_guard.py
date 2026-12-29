@@ -1,6 +1,9 @@
 from types import SimpleNamespace
 
+import pytest
 from flask import Flask
+from ckan import model
+import ckan.tests.factories as factories
 
 from ckanext.wri.logic import login_guard, reset_guard
 from ckanext.wri.plugin import WriPlugin
@@ -88,3 +91,32 @@ def test_unknown_and_known_emails_share_the_same_limit():
     for _ in range(reset_guard.DEFAULT_MAX_EMAIL_REQUESTS):
         reset_guard.record_request(email, ip)
     assert reset_guard.retry_after(email, ip) > 0
+
+
+@pytest.mark.usefixtures("with_plugins")
+def test_username_and_user_id_share_the_recipient_email_limit(monkeypatch):
+    monkeypatch.setattr(login_guard, "_redis", lambda: None)
+    user = factories.User()
+    user_obj = model.User.get(user["name"])
+    email = user_obj.email
+    assert reset_guard.canonical_reset_email(user["name"]) == email.lower()
+    assert reset_guard.canonical_reset_email(user_obj.id) == email.lower()
+    assert reset_guard.canonical_reset_email("no-such-user") == "no-such-user"
+
+    app = Flask(__name__)
+    app.add_url_rule(
+        "/user/reset", "reset", lambda: "sent", methods=["POST"]
+    )
+    WriPlugin.make_middleware(SimpleNamespace(), app, {})
+    client = app.test_client()
+
+    for _ in range(reset_guard.DEFAULT_MAX_EMAIL_REQUESTS):
+        response = client.post("/user/reset", data={"user": email})
+        assert response.status_code == 200
+
+    username_response = client.post(
+        "/user/reset", data={"user": user["name"]}
+    )
+    user_id_response = client.post("/user/reset", data={"user": user_obj.id})
+    assert username_response.status_code == 429
+    assert user_id_response.status_code == 429

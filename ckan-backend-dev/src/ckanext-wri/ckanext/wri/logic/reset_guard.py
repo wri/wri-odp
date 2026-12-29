@@ -8,11 +8,14 @@ threshold is crossed.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import ckan.plugins.toolkit as toolkit
 
 from ckanext.wri.logic import login_guard
+
+log = logging.getLogger(__name__)
 
 DEFAULT_MAX_EMAIL_REQUESTS = 3
 DEFAULT_MAX_IP_REQUESTS = 10
@@ -81,10 +84,31 @@ def is_reset_web_path(path: str) -> bool:
     return path.rstrip("/").endswith("/user/reset")
 
 
+def canonical_reset_email(identifier: Any) -> str:
+    """Map a reset identifier to the recipient email when the user is known.
+
+    The core form accepts an email, username, or user ID. Keying limits on
+    the submitted value would let a username bypass a lock on that user's
+    mailbox. Unknown identifiers keep their normalized value.
+    """
+    identifier = login_guard.normalize_account(identifier)
+    if not identifier or "@" in identifier:
+        return identifier
+    try:
+        from ckan import model
+
+        user_obj = model.User.get(identifier)
+        if user_obj is not None and user_obj.email:
+            return login_guard.normalize_account(user_obj.email)
+    except Exception:
+        log.debug("Could not resolve reset identifier", exc_info=True)
+    return identifier
+
+
 def email_from_request(request) -> str:
     if is_reset_web_path(request.path):
         # The core form accepts an email address or a username in ``user``.
-        return login_guard.normalize_account(request.form.get("user"))
+        return canonical_reset_email(request.form.get("user"))
     payload: dict[str, Any] = {}
     if request.is_json:
         payload = request.get_json(silent=True) or {}
