@@ -6,7 +6,27 @@ import ckan.model as model
 import ckan.plugins as plugins
 import ckan.tests.factories as factories
 
+from ckanext.wri.logic.totp import totp
 from ckanext.wri.logic.user_login import user_login
+
+
+def _complete_mfa_login(user, password):
+    setup = user_login(
+        lambda context, data_dict: {"name": user["name"]},
+        _context(),
+        {"id": user["name"], "password": password},
+    )
+    secret = setup.get("mfa_secret")
+    if secret:
+        user_login(
+            lambda context, data_dict: {"name": user["name"]},
+            _context(),
+            {"id": user["name"], "password": password, "totp": totp(secret)},
+        )
+        return secret
+    user_obj = model.User.get(user["name"])
+    extras = (user_obj.plugin_extras or {}).get("wri_mfa") or {}
+    return extras.get("secret")
 
 
 def _context():
@@ -64,13 +84,16 @@ def test_correct_password_calls_original_login():
         called.append(data_dict)
         return {"name": user["name"], "frontend_token": "minted"}
 
+    secret = _complete_mfa_login(user, password)
     result = user_login(
         next_func,
         _context(),
-        {"id": user["name"], "password": password},
+        {"id": user["name"], "password": password, "totp": totp(secret)},
     )
 
-    assert called == [{"id": user["name"], "password": password}]
+    assert called == [
+        {"id": user["name"], "password": password, "totp": totp(secret)}
+    ]
     assert result["frontend_token"] == "minted"
 
 
@@ -155,14 +178,28 @@ def test_successful_password_login_rotates_frontend_token(test_request_context):
     password = "correct-horse-battery"
     with test_request_context():
         user = factories.User(password=password)
-        first = get_action("user_login")(
+        setup = get_action("user_login")(
             {}, {"id": user["name"], "password": password}
+        )
+        secret = setup["mfa_secret"]
+        first = get_action("user_login")(
+            {},
+            {
+                "id": user["name"],
+                "password": password,
+                "totp": totp(secret),
+            },
         )
         first_token = first.get("frontend_token")
         assert first_token
 
         second = get_action("user_login")(
-            {}, {"id": user["name"], "password": password}
+            {},
+            {
+                "id": user["name"],
+                "password": password,
+                "totp": totp(secret),
+            },
         )
         second_token = second.get("frontend_token")
         assert second_token
