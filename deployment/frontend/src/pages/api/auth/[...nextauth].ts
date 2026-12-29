@@ -16,8 +16,15 @@ import { nextAuthErrorUrl } from '@/server/nextAuthErrorUrl';
 const nextAuth = NextAuth(authOptions);
 
 function isCredentialsCallback(req: NextApiRequest): boolean {
-    const path = req.url?.split('?')[0] ?? '';
-    return req.method === 'POST' && path.endsWith('/callback/credentials');
+    // NextAuth dispatches on decoded catch-all segments, so an encoded path
+    // such as /callback/%63redentials still reaches credentials authorize.
+    const route = req.query.nextauth;
+    return (
+        req.method === 'POST' &&
+        Array.isArray(route) &&
+        route[0] === 'callback' &&
+        route[1] === 'credentials'
+    );
 }
 
 function sleep(ms: number): Promise<void> {

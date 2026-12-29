@@ -212,4 +212,24 @@ describe('credentials callback rate limiting', () => {
         recordLoginFailure(ip, 'alice');
         expect(loginRetryAfter(ip, 'alice')).toBe(0);
     });
+
+    it('applies lockout to an encoded credentials callback path', async () => {
+        const ip = '203.0.113.31';
+        for (let i = 0; i < 5; i += 1) {
+            recordLoginFailure(ip, 'alice');
+        }
+        expect(loginRetryAfter(ip, 'alice')).toBeGreaterThan(0);
+
+        const encoded = credentialsRequest({
+            username: 'alice',
+            password: 'wrong',
+        });
+        encoded.url = '/api/auth/callback/%63redentials';
+        const res = handlerResponse();
+        await handler(encoded as any, res as any);
+        expect(res.statusCode).toBe(429);
+        expect(JSON.stringify(res.body)).toContain(
+            'Too many login attempts'
+        );
+    });
 });
