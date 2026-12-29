@@ -369,6 +369,7 @@ export const authOptions: NextAuthOptions = {
           placeholder: 'jsmith',
         },
         password: { label: 'Password', type: 'password' },
+        totp: { label: 'Authentication code', type: 'text' },
       },
       async authorize(credentials, req) {
         try {
@@ -389,6 +390,7 @@ export const authOptions: NextAuthOptions = {
               body: JSON.stringify({
                 id: credentials.username,
                 password: credentials.password,
+                totp: credentials.totp,
               }),
             }
           );
@@ -399,9 +401,18 @@ export const authOptions: NextAuthOptions = {
             User & { frontend_token: string }
           > = await userRes.json();
 
-          if (!userRes.ok || (user.result as any)?.errors) {
+          const loginResult = user.result as any;
+          if (loginResult?.mfa_setup_required) {
             throw new Error(
-              (user.result as any)?.error_summary?.auth ||
+              `MFA_SETUP_REQUIRED|${loginResult.mfa_secret}|${loginResult.mfa_otpauth_uri}`
+            );
+          }
+          if (loginResult?.mfa_required) {
+            throw new Error('MFA_REQUIRED');
+          }
+          if (!userRes.ok || loginResult?.errors) {
+            throw new Error(
+              loginResult?.error_summary?.auth ||
                 'Incorrect username or password'
             );
           }

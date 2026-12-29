@@ -512,6 +512,10 @@ def login_failed(request, response) -> bool:
             return False
         payload = response.get_json(silent=True) or {}
         result = payload.get("result") if isinstance(payload, dict) else None
+        if isinstance(result, dict) and (
+            result.get("mfa_required") or result.get("mfa_setup_required")
+        ):
+            return False
         if isinstance(result, dict) and result.get("errors"):
             return True
         if isinstance(payload, dict) and payload.get("success") is False:
