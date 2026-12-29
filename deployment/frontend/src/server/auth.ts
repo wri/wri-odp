@@ -13,11 +13,21 @@ import type { CkanResponse } from '@/schema/ckan.schema';
 import AzureAdProvider from 'next-auth/providers/azure-ad';
 import { randomUUID } from 'crypto';
 import {
-  SESSION_MAX_AGE_SECONDS,
   hasRevocableSessionId,
   isSessionRevoked,
   revokeSession,
 } from '@/server/sessionRevocation';
+import {
+  SESSION_IDLE_TIMEOUT_SECONDS,
+  SESSION_UPDATE_AGE_SECONDS,
+  endSession,
+  isSessionExpired,
+  isSessionIdle,
+  readSession,
+  startSession,
+  touchSession,
+  type StoredSession,
+} from '@/server/sessionStore';
 import {
   checkCkanSession,
   revokeCkanSessionToken,
@@ -32,6 +42,7 @@ import {
   ckanLoginHeaders,
   currentClientIp,
 } from '@/server/loginClientIp';
+import { safeAuthRedirect } from '@/server/authRedirect';
 
 /**
  * Module augmentation for `next-auth` types. Allows us to add custom properties to the `session`
@@ -70,15 +81,107 @@ declare module 'next-auth/jwt' {
     username?: string;
     image?: string;
     sid?: string;
+    authTime?: number;
+    lastActive?: number;
   }
 }
 
-async function syncSessionFromCkan(token: {
-  sid?: string;
-  apikey?: string;
-  sysadmin?: boolean;
-  exp?: number;
-}): Promise<void> {
+function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+async function rejectSession(
+  token: { sid?: string; exp?: number },
+  reason: string
+): Promise<never> {
+  await revokeSession(token.sid, token.exp);
+  await endSession(token.sid);
+  throw new Error(reason);
+}
+
+function finiteTimestamp(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? value
+    : undefined;
+}
+
+function sessionTimesFromToken(token: {
+  authTime?: number;
+  lastActive?: number;
+  iat?: number;
+}): StoredSession | null {
+  const createdAt = finiteTimestamp(token.authTime);
+  if (createdAt === undefined) {
+    return null;
+  }
+  return {
+    createdAt,
+    lastActive:
+      finiteTimestamp(token.lastActive) ??
+      finiteTimestamp(token.iat) ??
+      createdAt,
+  };
+}
+
+async function enforceSessionLifetime(
+  token: {
+    sid?: string;
+    exp?: number;
+    authTime?: number;
+    lastActive?: number;
+    iat?: number;
+  },
+  startNewSession: boolean
+): Promise<void> {
+  if (!hasRevocableSessionId(token.sid)) {
+    throw new Error('Session revoked');
+  }
+
+  if (startNewSession) {
+    const session = await startSession(token.sid);
+    token.authTime = session.createdAt;
+    token.lastActive = session.lastActive;
+    return;
+  }
+
+  const stored = await readSession(token.sid);
+  const times = stored ?? sessionTimesFromToken(token);
+  if (!times) {
+    // Cookies issued before this store have no authTime. Bind them once so
+    // later requests cannot recreate an expired record from a bare sid.
+    const issuedAt = finiteTimestamp(token.iat);
+    if (
+      issuedAt === undefined ||
+      nowSeconds() - issuedAt > SESSION_IDLE_TIMEOUT_SECONDS
+    ) {
+      await rejectSession(token, 'Session revoked');
+    }
+    const migrated = await startSession(token.sid);
+    token.authTime = migrated.createdAt;
+    token.lastActive = migrated.lastActive;
+    return;
+  }
+  if (isSessionExpired(times) || isSessionIdle(times)) {
+    await rejectSession(token, 'Session revoked');
+  }
+
+  const session = await touchSession(token.sid, times);
+  token.authTime = session.createdAt;
+  token.lastActive = session.lastActive;
+}
+
+async function syncSessionFromCkan(
+  token: {
+    sid?: string;
+    apikey?: string;
+    sysadmin?: boolean;
+    exp?: number;
+    authTime?: number;
+    lastActive?: number;
+    iat?: number;
+  },
+  startNewSession = false
+): Promise<void> {
   // Pre-deployment cookies have no sid, so logout cannot record them and a
   // captured cookie would stay replayable if CKAN logout fails.
   if (!hasRevocableSessionId(token.sid)) {
@@ -97,11 +200,13 @@ async function syncSessionFromCkan(token: {
     // Remember a confirmed CKAN revocation so AUTH-04 cannot revive this
     // cookie if CKAN is later unreachable.
     await revokeSession(token.sid, token.exp);
+    await endSession(token.sid);
     throw new Error('Session revoked');
   }
   // AUTH-04 keeps the login if CKAN is briefly unreachable. AUTH-05 still
   // drops sysadmin unless CKAN currently confirms it.
   token.sysadmin = sysadminFromCkanSession(status);
+  await enforceSessionLifetime(token, startNewSession);
 }
 
 async function revokeCkanSession(
@@ -132,16 +237,22 @@ export const authOptions: NextAuthOptions = {
   },
   session: {
     strategy: 'jwt',
-    maxAge: SESSION_MAX_AGE_SECONDS,
+    // Cookie/JWT lifetime is the idle window. Absolute expiry is enforced
+    // from the server-side session record created at login.
+    maxAge: SESSION_IDLE_TIMEOUT_SECONDS,
+    updateAge: SESSION_UPDATE_AGE_SECONDS,
   },
   jwt: {
-    maxAge: SESSION_MAX_AGE_SECONDS,
+    maxAge: SESSION_IDLE_TIMEOUT_SECONDS,
   },
   events: {
     async signOut({ token }) {
       await revokeSession(
         typeof token?.sid === 'string' ? token.sid : undefined,
         typeof token?.exp === 'number' ? token.exp : undefined
+      );
+      await endSession(
+        typeof token?.sid === 'string' ? token.sid : undefined
       );
       await revokeCkanSession(
         typeof token?.apikey === 'string' ? token.apikey : undefined
@@ -150,9 +261,10 @@ export const authOptions: NextAuthOptions = {
   },
   callbacks: {
     async redirect({ url, baseUrl }) {
-      return url.startsWith(baseUrl) ? url : baseUrl;
+      return safeAuthRedirect(url, baseUrl);
     },
     async jwt({ token, user, account }) {
+      const startNewSession = Boolean(user);
       if (user) {
         token.apikey = user.apikey;
         token.sid = token.sid ?? randomUUID();
@@ -213,11 +325,11 @@ export const authOptions: NextAuthOptions = {
             sub: validUser.result.id,
             sid: token.sid ?? randomUUID(),
           };
-          await syncSessionFromCkan(nextToken);
+          await syncSessionFromCkan(nextToken, startNewSession);
           return nextToken;
         }
       }
-      await syncSessionFromCkan(token);
+      await syncSessionFromCkan(token, startNewSession);
       return token;
     },
     session: ({ session, token }) => {
@@ -258,6 +370,7 @@ export const authOptions: NextAuthOptions = {
           placeholder: 'jsmith',
         },
         password: { label: 'Password', type: 'password' },
+        totp: { label: 'Authentication code', type: 'text' },
       },
       async authorize(credentials, req) {
         try {
@@ -278,6 +391,7 @@ export const authOptions: NextAuthOptions = {
               body: JSON.stringify({
                 id: credentials.username,
                 password: credentials.password,
+                totp: credentials.totp,
               }),
             }
           );
@@ -288,9 +402,18 @@ export const authOptions: NextAuthOptions = {
             User & { frontend_token: string }
           > = await userRes.json();
 
-          if (!userRes.ok || (user.result as any)?.errors) {
+          const loginResult = user.result as any;
+          if (loginResult?.mfa_setup_required) {
             throw new Error(
-              (user.result as any)?.error_summary?.auth ||
+              `MFA_SETUP_REQUIRED|${loginResult.mfa_secret}|${loginResult.mfa_otpauth_uri}`
+            );
+          }
+          if (loginResult?.mfa_required) {
+            throw new Error('MFA_REQUIRED');
+          }
+          if (!userRes.ok || loginResult?.errors) {
+            throw new Error(
+              loginResult?.error_summary?.auth ||
                 'Incorrect username or password'
             );
           }

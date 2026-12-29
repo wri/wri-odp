@@ -67,6 +67,8 @@ from ckanext.wri.logic.action.get import (
     organization_activity_list_wri,
     group_activity_list_wri,
     user_list_wri,
+    user_list,
+    user_show,
     organization_list_wri,
     group_list_wri,
     group_list_authz_wri,
@@ -228,6 +230,8 @@ class WriPlugin(plugins.SingletonPlugin):
             "download_event_create": auth.download_event_create,
             "user_session_validate": auth.user_session_validate,
             "user_logout": auth.user_logout,
+            "user_list": auth.user_list,
+            "user_list_wri": auth.user_list_wri,
             "dataset_release_notes": auth.dataset_release_notes,
             "prefect_download_from_store": auth.prefect_download_from_store,
             "prefect_download_zipped": auth.prefect_download_zipped,
@@ -244,6 +248,7 @@ class WriPlugin(plugins.SingletonPlugin):
             "url_or_email_validator": wri_validators.url_or_email_validator,
             "title_validator": wri_validators.title_validator,
             "approved_tags_validator": wri_validators.approved_tags_validator,
+            "user_password_validator": wri_validators.user_password_validator,
         }
 
     # IFacets
@@ -300,6 +305,8 @@ class WriPlugin(plugins.SingletonPlugin):
             "prefect_download_zipped_callback": zipped_download_callback,
             "dataset_release_notes": dataset_release_notes,
             "user_list_wri": user_list_wri,
+            "user_list": user_list,
+            "user_show": user_show,
             "organization_list_wri": organization_list_wri,
             "group_list_wri": group_list_wri,
             "group_list_authz_wri": group_list_authz_wri,

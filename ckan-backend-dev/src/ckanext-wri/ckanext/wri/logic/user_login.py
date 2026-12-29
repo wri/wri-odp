@@ -13,6 +13,8 @@ from typing import Any
 from ckan.common import _
 from ckan.plugins.toolkit import chained_action
 
+from ckanext.wri.logic.user_mfa import enforce_password_mfa
+
 
 def _generic_error() -> dict[str, Any]:
     return {
@@ -72,5 +74,9 @@ def user_login(next_func, context, data_dict):
 
     if not _password_is_valid(user_obj, password):
         return _generic_error()
+
+    mfa_result = enforce_password_mfa(user_obj, data_dict)
+    if mfa_result is not None:
+        return mfa_result
 
     return next_func(context, data_dict)

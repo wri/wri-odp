@@ -80,6 +80,26 @@ def test_login_api_failure_detects_ckan_error_payload():
     assert login_guard.login_succeeded(Req(), Resp()) is False
 
 
+def test_mfa_challenge_is_not_counted_as_login_failure():
+    class Req:
+        path = "/api/3/action/user_login"
+
+    class Resp:
+        status_code = 200
+
+        def get_json(self, silent=True):
+            return {
+                "success": True,
+                "result": {
+                    "mfa_required": True,
+                    "errors": {"mfa": ["Authentication code required"]},
+                },
+            }
+
+    assert login_guard.login_failed(Req(), Resp()) is False
+    assert login_guard.login_succeeded(Req(), Resp()) is False
+
+
 def test_account_from_request_reads_json_and_form_api_bodies():
     class JsonReq:
         path = "/api/3/action/user_login"

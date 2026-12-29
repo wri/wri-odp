@@ -21,7 +21,7 @@ import {
     type SignInFormType,
     SignInSchema,
 } from '@/schema/auth.schema';
-import { ErrorAlert } from './Alerts';
+import { ErrorAlert, InfoAlert } from './Alerts';
 import { api } from '@/utils/api';
 import notify from '@/utils/notify';
 
@@ -61,6 +61,12 @@ function SignInForm({
     const [errorMessage, setErrorMessage] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [isLoadingAzure, setIsLoadingAzure] = useState(false);
+    const [mfaRequired, setMfaRequired] = useState(false);
+    const [mfaSetup, setMfaSetup] = useState<{
+        secret: string;
+        uri: string;
+    } | null>(null);
+    const mfaChallenge = mfaRequired || Boolean(mfaSetup);
 
     const {
         register,
@@ -114,11 +120,31 @@ function SignInForm({
 
                             setIsLoading(false);
                             if (signInStatus?.error) {
-                                setErrorMessage(
-                                    signInStatus.status === 429
-                                        ? 'Too many login attempts. Try again later.'
-                                        : signInStatus.error
+                                const decodedError = decodeURIComponent(
+                                    signInStatus.error
                                 );
+                                if (decodedError.startsWith('MFA_SETUP_REQUIRED|')) {
+                                    const [, secret, uri] = decodedError.split('|');
+                                    setMfaSetup({
+                                        secret: secret ?? '',
+                                        uri: uri ?? '',
+                                    });
+                                    setMfaRequired(true);
+                                    setErrorMessage(
+                                        'Set up an authenticator app, then enter the 6-digit code.'
+                                    );
+                                } else if (decodedError === 'MFA_REQUIRED') {
+                                    setMfaRequired(true);
+                                    setErrorMessage(
+                                        'Enter the 6-digit code from your authenticator app.'
+                                    );
+                                } else {
+                                    setErrorMessage(
+                                        signInStatus.status === 429
+                                            ? 'Too many login attempts. Try again later.'
+                                            : signInStatus.error
+                                    );
+                                }
                             } else {
                                 notify('Sign in successful');
                                 onSignIn ? onSignIn() : router.reload();
@@ -154,7 +180,38 @@ function SignInForm({
                             <LockClosedIcon className="w-4 h-4 text-[#3654A5]" />
                         </div>
                     </div>
-                    {error ? (
+                    {mfaSetup ? (
+                        <div className="rounded-sm border border-wri-gray-200 px-3 py-3 text-xs text-wri-black">
+                            <p className="font-semibold">
+                                Add this account to your authenticator app
+                            </p>
+                            <p className="mt-2 break-all">
+                                Secret: {mfaSetup.secret}
+                            </p>
+                            <p className="mt-1 break-all">{mfaSetup.uri}</p>
+                        </div>
+                    ) : null}
+                    {mfaRequired ? (
+                        <div className=" rounded-md px-4 group py-3 gap-x-2 flex pr-8 flex-row items-center min-w-fit  w-full bg-white border-[1px] border-wri-gray-200">
+                            <div className="grow shrink basis-auto">
+                                <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    autoComplete="one-time-code"
+                                    placeholder="Authentication code"
+                                    className=" focus:outline-none placeholder:text-xs placeholder:font-light placeholder:text-[#353535] text-xs font-light w-full !border-none"
+                                    {...register('totp')}
+                                />
+                            </div>
+                        </div>
+                    ) : null}
+                    {error && mfaChallenge ? (
+                        <InfoAlert
+                            text={error}
+                            title="Authentication code required"
+                        />
+                    ) : null}
+                    {error && !mfaChallenge ? (
                         <ErrorAlert text={error} title="Sign in failed" />
                     ) : null}
                     <button

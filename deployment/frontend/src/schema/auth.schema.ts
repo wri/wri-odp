@@ -1,8 +1,10 @@
 import z from 'zod';
+import { PasswordSchema } from '@/schema/password.schema';
 
 export const SignInSchema = z.object({
     username: z.string().min(1, 'Please, provide an username'),
     password: z.string().min(1, 'Please, provide a password'),
+    totp: z.string().optional(),
 });
 
 export type SignInFormType = z.infer<typeof SignInSchema>;
@@ -17,7 +19,7 @@ export type RequestResetPasswordFormType = z.infer<
 
 export const ResetPasswordSchema = z
     .object({
-        password: z.string().min(8, 'Password must be at least 8 characters'),
+        password: PasswordSchema,
         confirm_password: z.string(),
         reset_key: z.string(),
         id: z.string(),

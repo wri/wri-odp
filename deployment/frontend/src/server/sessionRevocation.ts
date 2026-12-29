@@ -2,18 +2,20 @@ const revokedSessions = new Map<string, number>();
 const REDIS_KEY_PREFIX = 'wri:session:revoked:';
 export const REDIS_CONNECT_TIMEOUT_MS = 2000;
 export const REDIS_COMMAND_TIMEOUT_MS = 2000;
-/** NextAuth session maxAge. Keep in sync with ckanext.wri.api_token.session_ttl. */
+/** Absolute session lifetime. Keep in sync with ckanext.wri.api_token.session_ttl. */
 export const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
 /** Covers refreshes in flight during logout and NextAuth's JWT clock tolerance. */
 export const REVOCATION_GRACE_SECONDS = 60;
 
-type RedisClient = {
+export type RedisClient = {
     set: (
         key: string,
         value: string,
         options: { EX: number }
     ) => Promise<unknown>;
     ttl: (key: string) => Promise<number>;
+    get?: (key: string) => Promise<string | null>;
+    del?: (key: string) => Promise<unknown>;
     destroy?: () => void;
 };
 
@@ -65,7 +67,7 @@ export function redisConnectionUrl(
     }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+export function withRedisTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
@@ -117,7 +119,7 @@ async function connectRedis(url: string): Promise<RedisClient> {
         console.error('Session revocation Redis error', error);
     });
     try {
-        await withTimeout(client.connect(), REDIS_CONNECT_TIMEOUT_MS + 500);
+        await withRedisTimeout(client.connect(), REDIS_CONNECT_TIMEOUT_MS + 500);
         return client;
     } catch (error) {
         disposeRedisClient(client);
@@ -125,7 +127,7 @@ async function connectRedis(url: string): Promise<RedisClient> {
     }
 }
 
-async function getRedisClient(): Promise<RedisClient | null> {
+export async function getSessionRedisClient(): Promise<RedisClient | null> {
     if (redisClientForTests !== undefined) {
         return redisClientForTests;
     }
@@ -172,12 +174,12 @@ export async function revokeSession(
             : latestRefreshExpiry;
     rememberLocally(sid, expiry);
 
-    const redis = await getRedisClient();
+    const redis = await getSessionRedisClient();
     if (!redis) {
         return;
     }
     try {
-        await withTimeout(
+        await withRedisTimeout(
             redis.set(redisKey(sid), '1', { EX: ttlSeconds(expiry) }),
             REDIS_COMMAND_TIMEOUT_MS
         );
@@ -205,12 +207,12 @@ export async function isSessionRevoked(
         return true;
     }
 
-    const redis = await getRedisClient();
+    const redis = await getSessionRedisClient();
     if (!redis) {
         return false;
     }
     try {
-        const remaining = await withTimeout(
+        const remaining = await withRedisTimeout(
             redis.ttl(redisKey(sid)),
             REDIS_COMMAND_TIMEOUT_MS
         );

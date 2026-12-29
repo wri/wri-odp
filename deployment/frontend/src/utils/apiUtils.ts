@@ -1334,9 +1334,10 @@ export async function getRandomUsernameFromEmail(email: string): Promise<string>
 
 export function generateRandomPassword(length: number): string {
     const charset = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()-_=+';
+    const size = Math.max(length, 12);
     let password = '';
 
-    for (let i = 0; i < length; i++) {
+    for (let i = 0; i < size; i++) {
         const randomNumber = cryptoRandomFloat();
         const randomIndex = Math.floor(randomNumber * charset.length);
         password += charset.charAt(randomIndex);

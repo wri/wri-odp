@@ -84,10 +84,12 @@ async function handleAuthRequest(
 
     const location = String(res.getHeader('Location') ?? '');
     const failed =
-        res.statusCode === 401 ||
-        res.statusCode === 403 ||
-        location.includes('/error') ||
-        location.includes('CredentialsSignin');
+        (res.statusCode === 401 ||
+            res.statusCode === 403 ||
+            location.includes('/error') ||
+            location.includes('CredentialsSignin')) &&
+        !location.includes('MFA_REQUIRED') &&
+        !location.includes('MFA_SETUP_REQUIRED');
     if (failed) {
         recordLoginFailure(ip, account);
         const lockedFor = loginRetryAfter(ip, account);

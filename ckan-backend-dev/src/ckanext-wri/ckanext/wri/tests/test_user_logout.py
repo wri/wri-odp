@@ -6,6 +6,7 @@ import ckan.plugins as plugins
 import ckan.tests.factories as factories
 
 from ckanext.wri.logic.api_token import revoke_tokens_named
+from ckanext.wri.logic.totp import totp
 
 
 def _mint_frontend_token(user):
@@ -99,12 +100,26 @@ def test_logout_with_superseded_token_keeps_newer_session(test_request_context):
     password = "correct-horse-battery"
     with test_request_context():
         user = factories.User(password=password)
-        first = get_action("user_login")(
+        setup = get_action("user_login")(
             {}, {"id": user["name"], "password": password}
+        )
+        secret = setup["mfa_secret"]
+        first = get_action("user_login")(
+            {},
+            {
+                "id": user["name"],
+                "password": password,
+                "totp": totp(secret),
+            },
         )
         first_token = first.get("frontend_token")
         second = get_action("user_login")(
-            {}, {"id": user["name"], "password": password}
+            {},
+            {
+                "id": user["name"],
+                "password": password,
+                "totp": totp(secret),
+            },
         )
         second_token = second.get("frontend_token")
         assert first_token and second_token
