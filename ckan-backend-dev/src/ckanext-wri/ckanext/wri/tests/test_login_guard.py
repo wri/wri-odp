@@ -12,6 +12,8 @@ from ckanext.wri.plugin import WriPlugin
 def setup_function():
     login_guard._MEMORY.clear()
     login_guard._memory_ops = 0
+    login_guard._guard_redis_client = None
+    login_guard._guard_redis_retry_at = 0.0
 
 
 def test_memory_ttl_deletes_expired_lock(monkeypatch):
@@ -265,6 +267,28 @@ class _FailingRedis:
         raise ConnectionError("redis down")
 
 
+def test_guard_redis_client_sets_socket_timeouts(monkeypatch):
+    captured = {}
+
+    class _TimeoutRedis:
+        @classmethod
+        def from_url(cls, url, **kwargs):
+            captured["url"] = url
+            captured.update(kwargs)
+            return cls()
+
+    import redis
+
+    monkeypatch.setattr(redis, "Redis", _TimeoutRedis)
+
+    client = login_guard._redis()
+    assert isinstance(client, _TimeoutRedis)
+    assert captured["url"] == login_guard.toolkit.config.get("ckan.redis.url")
+    assert captured["socket_connect_timeout"] == login_guard._REDIS_TIMEOUT_SECONDS
+    assert captured["socket_timeout"] == login_guard._REDIS_TIMEOUT_SECONDS
+    assert login_guard._redis() is client
+
+
 def test_redis_command_failure_uses_memory_fallback(monkeypatch):
     monkeypatch.setattr(login_guard, "_redis", lambda: _FailingRedis())
     account = "probe-user"
@@ -274,6 +298,34 @@ def test_redis_command_failure_uses_memory_fallback(monkeypatch):
         login_guard.record_failure(account, ip)
     assert login_guard.lock_retry_after(account, ip) > 0
     login_guard.record_success(account)
+    assert login_guard.lock_retry_after(account, ip) == 0
+
+
+def test_failed_redis_command_pauses_further_redis_use():
+    class _HungRedis:
+        def get(self, key):
+            raise TimeoutError("redis hung")
+
+        def incr(self, key):
+            raise TimeoutError("redis hung")
+
+        def expire(self, key, ttl):
+            raise TimeoutError("redis hung")
+
+        def setex(self, key, ttl, value):
+            raise TimeoutError("redis hung")
+
+        def ttl(self, key):
+            raise TimeoutError("redis hung")
+
+        def delete(self, *keys):
+            raise TimeoutError("redis hung")
+
+    login_guard._guard_redis_client = _HungRedis()
+    account = "probe-user"
+    ip = "203.0.113.13"
+    login_guard.record_failure(account, ip)
+    assert login_guard._redis() is None
     assert login_guard.lock_retry_after(account, ip) == 0
 
 

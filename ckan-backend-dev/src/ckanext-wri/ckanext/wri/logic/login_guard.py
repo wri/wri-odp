@@ -32,6 +32,10 @@ _MEMORY: dict[str, tuple[int, float]] = {}
 _MEMORY_MAX_KEYS = 4096
 _MEMORY_SWEEP_EVERY = 64
 _memory_ops = 0
+_REDIS_TIMEOUT_SECONDS = 2
+_REDIS_RETRY_SECONDS = 5
+_guard_redis_client: Any = None
+_guard_redis_retry_at = 0.0
 
 
 def _config_int(key: str, default: int) -> int:
@@ -102,14 +106,37 @@ def client_ip(request) -> str:
 
 
 def _redis():
-    try:
-        from ckan.lib.redis import connect_to_redis, is_redis_available
+    """Return a Redis client with finite connect and read deadlines.
 
-        if is_redis_available():
-            return connect_to_redis()
+    CKAN's helper pings through a pool that has no socket timeouts. A Redis
+    host that accepts the connection and then stops responding would stall
+    login and password-reset workers instead of using the memory fallback.
+    """
+    global _guard_redis_client
+    if time.time() < _guard_redis_retry_at:
+        return None
+    if _guard_redis_client is not None:
+        return _guard_redis_client
+    try:
+        from redis import Redis
+
+        url = toolkit.config.get("ckan.redis.url")
+        if not url:
+            return None
+        _guard_redis_client = Redis.from_url(
+            url,
+            socket_connect_timeout=_REDIS_TIMEOUT_SECONDS,
+            socket_timeout=_REDIS_TIMEOUT_SECONDS,
+        )
+        return _guard_redis_client
     except Exception:
         log.debug("Redis unavailable for login guard", exc_info=True)
-    return None
+        return None
+
+
+def _mark_redis_unavailable() -> None:
+    global _guard_redis_retry_at
+    _guard_redis_retry_at = time.time() + _REDIS_RETRY_SECONDS
 
 
 def _memory_purge_expired(now: Optional[float] = None) -> None:
@@ -184,10 +211,10 @@ def _memory_incr(key: str, ttl: int) -> int:
 def _redis_command(command, fallback):
     """Run a Redis command, falling back to memory if the client fails.
 
-    ``_redis`` only covers the availability probe. A disconnect after that
-    probe must not escape into the login or password-reset request hook.
-    Writes also update memory so a later fallback still has the last known
-    count if Redis applied the write and then dropped the connection.
+    Connection and command errors, including socket timeouts, must not
+    escape into the login or password-reset request hook. Writes also
+    update memory so a later fallback still has the last known count if
+    Redis applied the write and then dropped the connection.
     """
     redis = _redis()
     if redis is None:
@@ -195,6 +222,7 @@ def _redis_command(command, fallback):
     try:
         return command(redis)
     except Exception:
+        _mark_redis_unavailable()
         log.warning(
             "Login guard Redis command failed; using in-process fallback",
             exc_info=True,
