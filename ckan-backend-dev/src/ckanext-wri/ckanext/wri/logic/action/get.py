@@ -935,6 +935,53 @@ def group_activity_list_wri(context: Context, data_dict: DataDict):
     return results
 
 
+def _viewer_is_sysadmin(context: Context) -> bool:
+    user = context.get("user")
+    return bool(user) and authz.is_sysadmin(user)
+
+
+def _redact_user_details(user_dict: dict[str, Any], context: Context) -> dict[str, Any]:
+    """Drop directory fields that anonymous or non-sysadmin callers should not see."""
+    if not isinstance(user_dict, dict):
+        return user_dict
+    # Internal callers use ignore_auth to read emails and sysadmin flags.
+    if context.get("ignore_auth"):
+        return user_dict
+
+    viewer = context.get("user")
+    viewing_self = bool(viewer) and viewer in {
+        user_dict.get("name"),
+        user_dict.get("id"),
+    }
+    if _viewer_is_sysadmin(context) or viewing_self:
+        return user_dict
+
+    user_dict.pop("sysadmin", None)
+    if not viewer:
+        for field in ("email_hash", "last_active", "email", "apikey", "reset_key"):
+            user_dict.pop(field, None)
+    return user_dict
+
+
+@chained_action
+@logic.side_effect_free
+def user_list(original_action, context: Context, data_dict: DataDict):
+    users = original_action(context, data_dict)
+    if not isinstance(users, list):
+        return users
+    return [
+        _redact_user_details(user, context) if isinstance(user, dict) else user
+        for user in users
+    ]
+
+
+@chained_action
+@logic.side_effect_free
+def user_show(original_action, context: Context, data_dict: DataDict):
+    user_dict = original_action(context, data_dict)
+    return _redact_user_details(user_dict, context)
+
+
 @logic.side_effect_free
 def user_list_wri(context: Context, data_dict: DataDict):
     _check_access("user_list_wri", context, data_dict)
@@ -1060,7 +1107,7 @@ def user_list_wri(context: Context, data_dict: DataDict):
                 org_copy["capacity"] = member.capacity
                 user_dict["organizations"].append(org_copy)
 
-        results.append(user_dict)
+        results.append(_redact_user_details(user_dict, context))
 
     return results
 
