@@ -77,6 +77,7 @@ async function syncSessionFromCkan(token: {
   sid?: string;
   apikey?: string;
   sysadmin?: boolean;
+  exp?: number;
 }): Promise<void> {
   // Pre-deployment cookies have no sid, so logout cannot record them and a
   // captured cookie would stay replayable if CKAN logout fails.
@@ -93,6 +94,9 @@ async function syncSessionFromCkan(token: {
 
   const status = await checkCkanSession(token.apikey, env.CKAN_URL);
   if (status.state === 'revoked') {
+    // Remember a confirmed CKAN revocation so AUTH-04 cannot revive this
+    // cookie if CKAN is later unreachable.
+    await revokeSession(token.sid, token.exp);
     throw new Error('Session revoked');
   }
   // AUTH-04 keeps the login if CKAN is briefly unreachable. AUTH-05 still

@@ -10,6 +10,7 @@ import {
     recordLoginFailure,
     resetLoginRateLimitForTests,
 } from '@/server/loginRateLimit';
+import { resetSessionRevocationForTests } from '@/server/sessionRevocation';
 
 function ckanReplies(result: unknown) {
     const fetchMock = vi.fn(() =>
@@ -38,6 +39,7 @@ function authorize() {
 describe('sessions without a CKAN token', () => {
     beforeEach(() => {
         resetLoginRateLimitForTests();
+        resetSessionRevocationForTests();
     });
 
     afterEach(() => {
@@ -58,6 +60,45 @@ describe('sessions without a CKAN token', () => {
         await expect(
             runJwt({ sid: 'with-token-1', apikey: 'ckan-token' })
         ).resolves.toMatchObject({ apikey: 'ckan-token', sysadmin: true });
+    });
+
+    it('keeps a session when CKAN is briefly unreachable', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(() => Promise.reject(new Error('CKAN down')))
+        );
+        await expect(
+            runJwt({ sid: 'outage-1', apikey: 'ckan-token', sysadmin: true })
+        ).resolves.toMatchObject({
+            apikey: 'ckan-token',
+            sysadmin: false,
+        });
+    });
+
+    it('remembers a confirmed CKAN revocation across a later outage', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(() =>
+                Promise.resolve(
+                    new Response(JSON.stringify({ success: false }), {
+                        status: 401,
+                    })
+                )
+            )
+        );
+        await expect(
+            runJwt({ sid: 'revoked-1', apikey: 'ckan-token' })
+        ).rejects.toThrow('Session revoked');
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(() => Promise.reject(new Error('CKAN down')))
+        );
+        await expect(
+            runJwt({ sid: 'revoked-1', apikey: 'ckan-token' })
+        ).rejects.toThrow('Session revoked');
     });
 
     it('rejects a password login that returns no CKAN token', async () => {
