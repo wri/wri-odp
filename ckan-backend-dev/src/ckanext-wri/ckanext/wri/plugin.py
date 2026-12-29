@@ -23,6 +23,9 @@ from ckanext.wri.logic.action.datapusher import (
     datapusher_latest_task,
     datapusher_submit,
 )
+from ckanext.wri.logic.api_token import api_token_create, user_session_validate
+from ckanext.wri.logic.user_login import user_login
+from ckanext.wri.logic.user_logout import user_logout
 from ckanext.wri.logic.action.create import (
     notification_create,
     pending_dataset_create,
@@ -142,6 +145,8 @@ class WriPlugin(plugins.SingletonPlugin):
     plugins.implements(plugins.IPackageController, inherit=True)
     plugins.implements(plugins.IResourceView, inherit=True)
     plugins.implements(plugins.IResourceController, inherit=True)
+    plugins.implements(plugins.IApiToken, inherit=True)
+    plugins.implements(plugins.IMiddleware, inherit=True)
 
     # over-write issue delete api
     issue_action.issue_delete = issue_delete
@@ -221,6 +226,8 @@ class WriPlugin(plugins.SingletonPlugin):
             "package_collaborator_list": auth.package_collaborator_list,
             "package_create": auth.package_create,
             "download_event_create": auth.download_event_create,
+            "user_session_validate": auth.user_session_validate,
+            "user_logout": auth.user_logout,
             "dataset_release_notes": auth.dataset_release_notes,
             "prefect_download_from_store": auth.prefect_download_from_store,
             "prefect_download_zipped": auth.prefect_download_zipped,
@@ -263,7 +270,7 @@ class WriPlugin(plugins.SingletonPlugin):
     # IActions
 
     def get_actions(self):
-        return {
+        actions = {
             "trigger_migration": trigger_migration,
             "migrate_dataset": migrate_dataset,
             "migration_status": migration_status,
@@ -325,8 +332,15 @@ class WriPlugin(plugins.SingletonPlugin):
             "group_create": group_create,
             "group_update": group_update,
             "group_patch": group_patch,
-            
+            "api_token_create": api_token_create,
+            "user_session_validate": user_session_validate,
         }
+        # ckanext-auth owns user_login. Chain only when that plugin is loaded
+        # so test.ini, which omits auth, still starts.
+        if plugins.plugin_loaded("auth"):
+            actions["user_login"] = user_login
+            actions["user_logout"] = user_logout
+        return actions
 
     # IPermissionLabels
 
@@ -575,6 +589,104 @@ class WriPlugin(plugins.SingletonPlugin):
     def can_view(self):
         return True
     
+
+
+    # IApiToken
+
+    def postprocess_api_token(self, data, jti, data_dict):
+        from ckanext.wri.logic.api_token import stamp_expiry
+
+        return stamp_expiry(data, jti, data_dict)
+
+    def preprocess_api_token(self, data):
+        from ckanext.wri.logic.api_token import enforce_expiry
+
+        return enforce_expiry(data)
+
+    def add_extra_fields(self, data_dict):
+        return data_dict
+
+    # IMiddleware
+
+    def make_middleware(self, app, config):
+        if not hasattr(app, "before_request"):
+            return app
+        if getattr(app, "_wri_login_guard", False):
+            return app
+        app._wri_login_guard = True
+
+        from ckanext.wri.logic import login_guard, reset_guard
+
+        @app.before_request
+        def _wri_login_guard_before():
+            request = toolkit.request
+            if request.method != "POST":
+                return None
+            is_reset_api = reset_guard.is_reset_api_path(request.path)
+            if is_reset_api or reset_guard.is_reset_web_path(request.path):
+                email = reset_guard.email_from_request(request)
+                ip = login_guard.client_ip(request)
+                retry_after = reset_guard.admit_request(email, ip)
+                if retry_after:
+                    return reset_guard.too_many_requests_response(
+                        retry_after, is_reset_api
+                    )
+                return None
+            if not (
+                login_guard.is_login_api_path(request.path)
+                or login_guard.is_login_web_path(request.path)
+            ):
+                return None
+            # An SSO caller picks the submitted id, so only the IP limit applies.
+            account = (
+                ""
+                if login_guard.is_sso_login_request(request)
+                else login_guard.account_from_request(request)
+            )
+            ip = login_guard.client_ip(request)
+            retry_after = login_guard.lock_retry_after(account, ip)
+            if retry_after:
+                return login_guard.too_many_requests_response(
+                    retry_after, login_guard.is_login_api_path(request.path)
+                )
+            delay = login_guard.failure_delay_seconds(account, ip)
+            if delay:
+                import time
+
+                time.sleep(delay)
+            return None
+
+        @app.after_request
+        def _wri_login_guard_after(response):
+            request = toolkit.request
+            if request.method != "POST":
+                return response
+            if not (
+                login_guard.is_login_api_path(request.path)
+                or login_guard.is_login_web_path(request.path)
+            ):
+                return response
+            if response.status_code == 429:
+                return response
+            sso = login_guard.is_sso_login_request(request)
+            account = "" if sso else login_guard.account_from_request(request)
+            ip = login_guard.client_ip(request)
+            if login_guard.login_succeeded(request, response):
+                # Clear only the account that actually authenticated.
+                login_guard.record_success(
+                    login_guard.authenticated_account(response)
+                    if sso
+                    else account
+                )
+            elif login_guard.login_failed(request, response):
+                locked_for = login_guard.record_failure(account, ip)
+                if locked_for:
+                    return login_guard.too_many_requests_response(
+                        locked_for, login_guard.is_login_api_path(request.path)
+                    )
+            return response
+
+        return app
 
 
 class WriApiTracking(plugins.SingletonPlugin):

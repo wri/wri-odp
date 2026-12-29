@@ -136,6 +136,7 @@ ckan:
     env:
       SITE_TITLE: WRI ODP
       NEXT_PUBLIC_DEPLOYMENT_TYPE: production
+      REDIS_URL: redis://dx-helm-wri-prod-release-redis-master:6379/2
     targetPort: 3000
   general:
     autoscaling:

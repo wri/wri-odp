@@ -18,22 +18,18 @@ import {
   type ActiveLayerGroup,
   type LayerState,
 } from '@/interfaces/state.interface';
-import { env } from '@/env.mjs';
-import { useSession } from 'next-auth/react';
-import { type Session } from 'next-auth';
 import { type Resource } from '@/interfaces/dataset.interface';
 import { getDecodeParams } from './decodeFunctions';
+import { ckanProxyUrl } from './ckanClient';
 
 async function getLayersFromRW(
   queryKey: any,
   currentLayers: Map<string, LayerState>,
-  layerAsLayerObj: Map<string, string>,
-  session: Session | null
+  layerAsLayerObj: Map<string, string>
 ) {
   const [, activeLayerGroups] = queryKey;
   if (activeLayerGroups.length === 0) return [];
   const countdown = 10;
-  const apikey = session?.user?.apikey ?? '';
 
   return await Promise.all(
     activeLayerGroups.map(
@@ -93,10 +89,11 @@ async function getLayersFromRW(
             } else if (layerInfo === 'pending') {
               // something here
               const fieldsRes = await fetch(
-                `${env.NEXT_PUBLIC_CKAN_URL}/api/3/action/pending_dataset_show?package_id=${datasetId}`,
+                ckanProxyUrl(
+                  `/api/3/action/pending_dataset_show?package_id=${datasetId}`
+                ),
                 {
                   headers: {
-                    Authorization: apikey,
                     'Content-Type': 'application/json',
                   },
                 }
@@ -137,10 +134,9 @@ async function getLayersFromRW(
             } else {
               // for prevdataset
               const fieldsRes = await fetch(
-                `${env.NEXT_PUBLIC_CKAN_URL}/api/3/action/resource_show?id=${layer}`,
+                ckanProxyUrl(`/api/3/action/resource_show?id=${layer}`),
                 {
                   headers: {
-                    Authorization: apikey,
                     'Content-Type': 'application/json',
                   },
                 }
@@ -187,11 +183,10 @@ export const useLayerGroupsFromRW = () => {
   const { activeLayerGroups } = useActiveLayerGroups();
   const { currentLayers } = useLayerStates();
   const { layerAsLayerObj } = useLayerAsLayerObj();
-  const { data: session } = useSession();
   return useQuery({
     queryKey: ['layers', activeLayerGroups],
     queryFn: ({ queryKey }) =>
-      getLayersFromRW(queryKey, currentLayers, layerAsLayerObj, session),
+      getLayersFromRW(queryKey, currentLayers, layerAsLayerObj),
   });
 };
 

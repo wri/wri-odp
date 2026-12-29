@@ -3,6 +3,7 @@ import Header from '@/components/_shared/Header';
 import Loading from '@/components/_shared/Loading';
 import EditApplicationForm from '@/components/dashboard/applications/forms/EditApplicationForm';
 import { getServerAuthSession } from '@/server/auth';
+import { toPublicSession } from '@/utils/sessionPublic';
 import { api } from '@/utils/api';
 import { type GetServerSideProps, type NextPage } from 'next';
 import { NextSeo } from 'next-seo';
@@ -21,7 +22,7 @@ export const getServerSideProps: GetServerSideProps = async (context) => {
 
     return {
         props: {
-            session,
+            session: toPublicSession(session),
             applicationName:
                 context.params &&
                 typeof context.params.applicationName === 'string'

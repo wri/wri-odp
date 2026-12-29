@@ -5,6 +5,7 @@ import {
     type GetServerSidePropsContext,
 } from 'next';
 import { getServerAuthSession } from '@/server/auth';
+import { toPublicSession } from '@/utils/sessionPublic';
 
 export async function getServerSideProps(context: GetServerSidePropsContext) {
     const session = await getServerAuthSession(context);
@@ -20,7 +21,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
 
     return {
         props: {
-            session,
+            session: toPublicSession(session),
         },
     };
 }

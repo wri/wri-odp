@@ -3,6 +3,7 @@ import Header from '@/components/_shared/Header';
 import Layout from '@/components/dashboard/Layout';
 import Footer from '@/components/_shared/Footer';
 import { getServerAuthSession } from '../../../../server/auth';
+import { toPublicSession } from '@/utils/sessionPublic';
 import {
     type GetServerSidePropsContext,
     type InferGetServerSidePropsType,
@@ -36,7 +37,7 @@ export async function getServerSideProps(
 
     return {
         props: {
-            session,
+            session: toPublicSession(session),
             username,
         },
     };

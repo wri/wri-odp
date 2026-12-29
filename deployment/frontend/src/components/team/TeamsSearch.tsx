@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { MagnifyingGlassIcon } from '@heroicons/react/20/solid';
 import Spinner from '@/components/_shared/Spinner';
 

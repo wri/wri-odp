@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import SearchHeader from '../_shared/SearchHeader';
 import { api } from '@/utils/api';
 import Spinner from '@/components/_shared/Spinner';

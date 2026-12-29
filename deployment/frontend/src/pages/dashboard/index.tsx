@@ -4,6 +4,7 @@ import Layout from '@/components/dashboard/Layout';
 import Dashboard from '@/components/dashboard/Dashboard';
 import Footer from '@/components/_shared/Footer';
 import { getServerAuthSession } from '../../server/auth';
+import { toPublicSession } from '@/utils/sessionPublic';
 import { NextSeo } from 'next-seo';
 import { env } from '@/env.mjs';
 import {
@@ -78,7 +79,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     return {
         props: {
             trpcState: helpers.dehydrate(),
-            session,
+            session: toPublicSession(session),
         },
     };
 }

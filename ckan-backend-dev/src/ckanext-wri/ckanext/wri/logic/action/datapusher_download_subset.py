@@ -218,10 +218,11 @@ def subset_download_request(context: Context, data_dict: dict[str, Any]):
         {"session": context["model"].meta.create_local_session()}  # type: ignore
     )
 
-    # TODO: is that right?
-    api_token = p.toolkit.get_action("api_token_create")(
-        {"ignore_auth": True}, {"user": "ckan_admin", "name": "datapusher"}
-    ).get("token")
+    from ckanext.wri.logic.api_token import mint_rotated_token
+
+    api_token = mint_rotated_token(
+        {"ignore_auth": True}, "ckan_admin", "datapusher"
+    )
 
     try:
         deployment_resp = requests.get(

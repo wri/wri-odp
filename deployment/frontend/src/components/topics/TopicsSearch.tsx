@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import Spinner from '@/components/_shared/Spinner';
 
 export default function TopicsSearch({

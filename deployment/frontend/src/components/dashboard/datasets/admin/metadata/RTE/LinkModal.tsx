@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import type ReactModal from 'react-modal';
 import dynamic from 'next/dynamic';
 const Modal = dynamic(() => import('@/components/_shared/Modal'), {

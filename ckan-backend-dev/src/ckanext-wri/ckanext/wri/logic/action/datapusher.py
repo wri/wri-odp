@@ -154,15 +154,15 @@ def datapusher_submit(context: Context, data_dict: dict[str, Any]):
 
     timeout = config.get("ckan.requests.timeout")
 
-    # This setting is checked on startup
-    api_token = p.toolkit.config.get("ckan.datapusher.api_token")
-    # Datapusher hack
-    api_token = (
-        p.toolkit.get_action("api_token_create")(
-            None, {"user": "ckan_admin", "name": "datapusher_force"}
-        ).get("token")
-        if force
-        else api_token
+    # Mint a fresh short-lived token for every job. The startup
+    # ckan.datapusher.api_token is not reused: it would otherwise outlive
+    # the process and stay valid if captured.
+    from ckanext.wri.logic.api_token import mint_rotated_token
+
+    api_token = mint_rotated_token(
+        {"ignore_auth": True},
+        "ckan_admin",
+        "datapusher_force" if force else "datapusher",
     )
     try:
         deployment_resp = requests.get(

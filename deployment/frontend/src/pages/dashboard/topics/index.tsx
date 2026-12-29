@@ -7,6 +7,7 @@ import { NextSeo } from 'next-seo';
 import { env } from '@/env.mjs';
 
 import { getServerAuthSession } from '../../../server/auth';
+import { toPublicSession } from '@/utils/sessionPublic';
 import {
     type GetServerSidePropsContext,
 } from 'next';
@@ -42,7 +43,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     return {
         props: {
             trpcState: helpers.dehydrate(),
-            session,
+            session: toPublicSession(session),
         },
     };
 }

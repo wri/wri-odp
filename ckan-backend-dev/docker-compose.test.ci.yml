@@ -58,6 +58,7 @@ services:
       - OKTA_ISSUER=https://dev-000000.okta.com/oauth2/default
       - OKTA_CLIENT_SECRET=ffffffffffffffffffffffffffffffff
       - NEXT_PUBLIC_DEPLOYMENT_TYPE="dev"
+      - REDIS_URL=redis://redis:6379/2
     depends_on:
       ckan-dev:
         condition: service_healthy
@@ -65,6 +66,8 @@ services:
         condition: service_healthy
       my-datapusher:
         condition: service_started
+      redis:
+        condition: service_healthy
     ports:
       - "0.0.0.0:3000:3000"
     healthcheck:

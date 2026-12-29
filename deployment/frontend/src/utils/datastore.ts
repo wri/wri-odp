@@ -1,19 +1,13 @@
-import { env } from '@/env.mjs';
 import { type DataResponse } from '@/server/api/routers/datastore';
 import { type Session } from 'next-auth';
+import { ckanProxyUrl } from '@/utils/ckanClient';
 
-async function sqlQueryDatastore(sql: string, session: Session | null) {
-    const url = `${env.NEXT_PUBLIC_CKAN_URL}/api/action/datastore_search_sql?sql=${sql}`;
-
-    const tableDataRes = await fetch('/api/proxy', {
-        method: 'POST',
-        body: JSON.stringify({
-            url,
-            headers: {
-                Authorization: session?.user.apikey ?? '',
-            },
-        }),
-    });
+async function sqlQueryDatastore(sql: string, _session: Session | null) {
+    const tableDataRes = await fetch(
+        ckanProxyUrl(
+            `/api/action/datastore_search_sql?sql=${encodeURIComponent(sql)}`
+        )
+    );
     const tableData: DataResponse = await tableDataRes.json();
     if (!tableData.success && tableData.error) {
         if (tableData.error.message) {

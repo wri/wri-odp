@@ -1,4 +1,5 @@
-import React, { useRef } from 'react';
+import type React from 'react';
+import { useRef } from 'react';
 import TableHeader from './TableHeader';
 import { MagnifyingGlassIcon } from '@heroicons/react/20/solid';
 import type { SearchInput } from '@/schema/search.schema';

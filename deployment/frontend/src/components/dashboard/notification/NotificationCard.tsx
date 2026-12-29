@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import Row from '../_shared/Row';
 import { type NotificationType } from '@/schema/notification.schema';
 import Image from 'next/image';

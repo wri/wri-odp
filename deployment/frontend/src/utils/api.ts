@@ -13,6 +13,7 @@ import { type AppRouter } from '@/server/api/root';
 import { MutationCache, QueryCache } from '@tanstack/react-query';
 import { signOut } from 'next-auth/react';
 import { toast } from 'react-toastify';
+import { isUnauthorizedSessionError } from '@/utils/sessionAuthError';
 
 const getBaseUrl = () => {
   if (typeof window !== 'undefined') return ''; // browser should use relative url
@@ -88,13 +89,7 @@ export const api = createTRPCNext<AppRouter>({
 });
 
 function verifyAuthorizationError(response: any) {
-  if (
-    response?.data?.stack?.includes('Access denied') ||
-    response?.error?.message?.includes('Access denied')
-  ) {
-    console.log('Authorization error detected.');
-    console.log('response:', JSON.stringify(response));
-    console.log('Error', response?.error);
+  if (isUnauthorizedSessionError(response)) {
     toast('Your session is no longer valid, please sign in again.', {
       type: 'warning',
     });

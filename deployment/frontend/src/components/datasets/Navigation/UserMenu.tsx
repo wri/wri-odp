@@ -24,23 +24,10 @@ export default function NavigationUserMenu({
             label: 'Log Out',
             value: 'logout',
             onClick: async () => {
-                try {
-                    await fetch(
-                        `${process.env.NEXT_PUBLIC_CKAN_URL}/api/3/action/user_logout`,
-                        {
-                            method: 'POST',
-                            body: new URLSearchParams({
-                                id: session.data?.user.id!,
-                            }),
-                        }
-                    );
-                } catch (error) {
-                    console.error(
-                        'Failed to logout from CKAN backend. The current token will not be revoked until next login.'
-                    );
-                    console.error(error);
-                }
-                signOut({ redirect: true, callbackUrl: window.location.href });
+                await signOut({
+                    redirect: true,
+                    callbackUrl: window.location.href,
+                });
             },
         },
     ];

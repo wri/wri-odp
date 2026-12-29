@@ -108,7 +108,6 @@ export async function getServerSideProps(
       return {
         props: {
           NEXTURL,
-          apiKey: '',
           dataset: JSON.stringify({
             ...dataset,
             spatial: dataset.spatial ?? null,
@@ -228,7 +227,6 @@ export async function getServerSideProps(
     return {
       props: {
         NEXTURL,
-        apiKey: session?.user.apikey ? session?.user.apikey : '',
         dataset: JSON.stringify({
           ...dataset,
           spatial: dataset.spatial ?? null,
@@ -289,7 +287,6 @@ export default function DatasetPage(
   const is_approved = props.is_approved!;
   const approvalAuth = props.approvalAuth!;
   const NEXTURL = props.NEXTURL!;
-  const apikey = props.apiKey!;
   const router = useRouter();
   const { query } = router;
   // Require authorization + an actual pending revision. Bare ?approval=true must
@@ -340,12 +337,12 @@ export default function DatasetPage(
 
   const collaborators = api.dataset.getDatasetCollaborators.useQuery(
     { id: datasetName },
-    { enabled: !!session.data?.user.apikey, retry: false }
+    { enabled: !!session.data?.user, retry: false }
   );
 
   const issues = api.dataset.getDatasetIssues.useQuery(
     { id: datasetName },
-    { enabled: !!session.data?.user.apikey && pendingExist, retry: false }
+    { enabled: !!session.data?.user && pendingExist, retry: false }
   );
 
   const teamsDetails = api.teams.getTeam.useQuery(
@@ -594,7 +591,6 @@ export default function DatasetPage(
         setTabularResource({
           provider: 'datastore',
           id: resource?.id!,
-          apiKey: apikey,
           datasetName: dataset.title ?? dataset.name,
           name: resource?.title ?? resource?.name!,
         });
