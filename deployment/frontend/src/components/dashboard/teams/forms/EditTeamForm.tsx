@@ -32,7 +32,7 @@ export default function EditTeamForm({ team }: { team: TeamOutput }) {
     const [deleteOpen, setDeleteOpen] = useState(false);
     const router = useRouter();
     const possibleParents = api.teams.getAllTeams.useQuery();
-    const { data: session } = useSession();
+    const { data: session, status: sessionStatus } = useSession();
     const sysadmin = session?.user?.sysadmin ?? false;
     const links = [
         { label: 'Teams', url: '/dashboard/teams', current: false },
@@ -46,6 +46,11 @@ export default function EditTeamForm({ team }: { team: TeamOutput }) {
     const isAdminCurrentTeam =
         userCapacity.data?.adminOrg.some((org) => org.name === team.name) ??
         false;
+    const permissionsReady =
+        sessionStatus !== 'loading' &&
+        (sysadmin || userCapacity.isFetched) &&
+        possibleParents.isFetched;
+    const currentVisibility = team.visibility || 'public';
 
     const TeamSchemaRefine = TeamSchema.superRefine((val, ctx) => {
         if (val.visibility.value === 'public' && val.parent) {
@@ -64,26 +69,22 @@ export default function EditTeamForm({ team }: { team: TeamOutput }) {
             }
         }
 
-        if (!sysadmin && val.parent) {
-            const org = possibleParents.data?.find(
-                (team) => team.id === val.id
-            );
-
-            const capacity = org?.capacity;
-            const isAdmin = org && capacity !== 'admin';
-
-            if (isAdmin) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    path: ['parent'],
-                    message:
-                        'User does not have admin access to edit a SubTeam',
-                });
+        if (!sysadmin && userCapacity.isFetched && !isAdminCurrentTeam) {
+            if (val.visibility.value !== currentVisibility) {
                 ctx.addIssue({
                     code: z.ZodIssueCode.custom,
                     path: ['visibility'],
                     message:
                         'User does not have admin access to edit this Team',
+                });
+            }
+
+            if (val.parent) {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ['parent'],
+                    message:
+                        'User does not have admin access to edit a SubTeam',
                 });
             }
         }
@@ -122,7 +123,15 @@ export default function EditTeamForm({ team }: { team: TeamOutput }) {
             notify(`Successfully edited the ${title ?? name} Team`, 'success');
             router.push('/dashboard/teams');
         },
-        onError: (error) => setErrorMessage(error.message),
+        onError: (error) => {
+            if (/not authorized to edit team/i.test(error.message)) {
+                setErrorMessage(
+                    'User does not have admin access to edit this Team'
+                );
+                return;
+            }
+            setErrorMessage(error.message);
+        },
     });
 
     const deleteTeam = api.teams.deleteTeam.useMutation({
@@ -241,6 +250,7 @@ export default function EditTeamForm({ team }: { team: TeamOutput }) {
                             <Tab.Panel>
                                 <form
                                     onSubmit={formObj.handleSubmit((data) => {
+                                        if (!permissionsReady) return;
                                         editTeam.mutate(data);
                                     })}
                                 >
@@ -278,8 +288,10 @@ export default function EditTeamForm({ team }: { team: TeamOutput }) {
                     </Button>
                     <LoaderButton
                         loading={editTeam.isLoading}
+                        disabled={!permissionsReady}
                         type="submit"
                         onClick={formObj.handleSubmit((data) => {
+                            if (!permissionsReady) return;
                             editTeam.mutate(data);
                         })}
                     >
