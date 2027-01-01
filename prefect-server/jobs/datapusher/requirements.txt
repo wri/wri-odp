@@ -1,4 +1,4 @@
-prefect>=3.9.5,<4
+prefect>=3.9.9,<4
 pathlib==1.0.1
 semver==3.2.0
 pydantic==2.14.4
