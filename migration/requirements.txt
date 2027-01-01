@@ -2,20 +2,20 @@
 setuptools>=78.1.1
 prefect>=3.9.5,<4
 pathlib==1.0.1
-semver==3.2.0
+semver==3.2.2
 pydantic>=2.14.4,<3
 datasize==1.0.0
 python-dateutil==2.9.0.post0
 pytz==2023.4
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 psycopg2-binary==2.9.13
-boto3==1.44.13
+boto3==1.45.9
 pandas==2.3.3
 openpyxl==3.1.5
-lxml==6.2.0
+lxml==6.2.1
 pycountry==22.3.5
 ckanapi==4.11
-markdown==3.11.4
+markdown==3.11.5
 urllib3>=2.8.0 # not directly required, pinned by Snyk to avoid a vulnerability
 requests>=2.34.2 # not directly required, pinned by Snyk to avoid a vulnerability
 
