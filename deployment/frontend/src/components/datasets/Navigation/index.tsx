@@ -51,16 +51,16 @@ export default function Navigation() {
                             <Image
                                 src="/images/WRI_logo_4c_no_text.png"
                                 alt="Logo"
-                                width={110}
-                                height={125}
-                                className="hidden sm:block"
+                                width={435}
+                                height={168}
+                                className="hidden h-auto w-[110px] sm:block"
                             />
                             <Image
                                 src="/images/WRI_logo_4c_no_text.png"
                                 alt="Logo"
-                                width={75}
-                                height={125}
-                                className="block sm:hidden"
+                                width={435}
+                                height={168}
+                                className="block h-auto w-[75px] sm:hidden"
                             />
                             <div style={{ height: '30px', borderLeft: '1px solid dimgray' }} />
                             <div style={{ paddingLeft: '12px', color: 'dimgray' }}>
